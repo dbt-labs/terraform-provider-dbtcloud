@@ -4,8 +4,7 @@ BINARY=terraform-provider-$(NAME)
 default: install
 
 setup:
-	curl -sfL https://install.goreleaser.com/github.com/golangci/golangci-lint.sh | sh
-	go install golang.org/x/tools/cmd/goimports@latest
+	go install golang.org/x/tools/cmd/goimports@v0.52.0
 
 build:
 	go build -ldflags "-w -s" -o $(BINARY) .
