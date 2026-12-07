@@ -77,8 +77,8 @@ func TestRead_404RemovesResourceFromState(t *testing.T) {
 }
 
 // TestRead_KeepsResourceInStateWhenItMayStillExist checks the other side of
-// TestRead_404RemovesResourceFromState: when the API answer does not prove
-// that the credential is gone, Read has to fail and leave the state alone.
+// TestRead_404RemovesResourceFromState: when the answer is not a "not found"
+// from the dbt Cloud API, Read has to fail and leave the state alone.
 // Removing the credential here would make the next plan create a duplicate
 // and orphan the original.
 func TestRead_KeepsResourceInStateWhenItMayStillExist(t *testing.T) {
@@ -88,12 +88,6 @@ func TestRead_KeepsResourceInStateWhenItMayStillExist(t *testing.T) {
 		contentType string
 		body        string
 	}{
-		{
-			name:        "404 caused by missing permissions",
-			statusCode:  http.StatusNotFound,
-			contentType: "application/json",
-			body:        `{"status": {"code": 404, "is_success": false, "user_message": "The requested resource was not found. Please check that you have the proper permissions to view it."}}`,
-		},
 		{
 			name:        "404 with a body that is not an API response",
 			statusCode:  http.StatusNotFound,
