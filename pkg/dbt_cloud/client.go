@@ -116,15 +116,10 @@ type APIError struct {
 	} `json:"status"`
 }
 
-// ResponseError is the error for an API response that the client describes
-// with the "resource-not-found" prefix. That prefix is used for more than
-// missing resources (it also covers a 404 that did not come from the API and
-// every 400), and callers match on the text, so the text has to stay as it is. ResourceNotFound carries the part
-// that the text cannot: whether the API really said the resource is gone.
+// ResponseError is returned for 400 and 404 API responses.
 type ResponseError struct {
 	StatusCode int
-	// ResourceNotFound is true only when the API itself answered that the
-	// resource does not exist.
+	// ResourceNotFound is true when the API answered that the resource does not exist.
 	ResourceNotFound bool
 	message          string
 }
@@ -133,9 +128,7 @@ func (e *ResponseError) Error() string {
 	return e.message
 }
 
-// IsResourceNotFound reports whether err means that the resource no longer
-// exists, as opposed to the client not being able to see it. Use it to decide
-// whether a resource can be removed from the Terraform state.
+// IsResourceNotFound reports whether err means that the resource no longer exists.
 func IsResourceNotFound(err error) bool {
 	if err == nil {
 		return false
@@ -146,9 +139,7 @@ func IsResourceNotFound(err error) bool {
 		return responseErr.ResourceNotFound
 	}
 
-	// Some getters report a resource that the API still returns but that is
-	// not usable any more (e.g. a deactivated service token) with a plain
-	// "resource-not-found" error of their own.
+	// Errors created by getters, e.g. for an inactive service token.
 	return strings.HasPrefix(err.Error(), "resource-not-found")
 }
 
@@ -315,9 +306,7 @@ func (c *Client) attemptRequest(req *http.Request) ([]byte, int, error) {
 			// Check if the error message mentions permissions - this is a common pattern in dbt Cloud API
 			userMsg := strings.ToLower(apiErr.Status.UserMessage)
 			if strings.Contains(userMsg, "permission") || strings.Contains(userMsg, "proper permissions") {
-				// The API uses this wording for every 404, also for a resource
-				// that was really deleted, so it cannot be told apart from a
-				// missing permission and still counts as not found.
+				// The API uses this wording for deleted resources too, so it counts as not found.
 				return nil, statusCode, &ResponseError{
 					StatusCode:       statusCode,
 					ResourceNotFound: true,

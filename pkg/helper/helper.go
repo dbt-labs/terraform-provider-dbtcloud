@@ -199,15 +199,8 @@ func ConvertStringPointer(s *string) types.String {
 	return types.StringNull()
 }
 
-// HandleResourceNotFound checks if err means that the resource no longer exists.
-// If so, it adds a warning diagnostic, removes the resource from state, and returns true.
-// The caller should return immediately when this returns true.
-// resourceName is used in the warning message, e.g. "project", "webhook".
-//
-// It returns false for errors that only mean the resource could not be seen
-// (a 404 that did not come from the API, a bad request).
-// Removing the resource in those cases would make the next plan create a
-// duplicate, so the caller has to report them as errors.
+// HandleResourceNotFound removes the resource from state with a warning and returns true
+// if err means the resource no longer exists. resourceName is used in the warning.
 func HandleResourceNotFound(ctx context.Context, err error, diagnostics *diag.Diagnostics, state *tfsdk.State, resourceName string) bool {
 	if dbt_cloud.IsResourceNotFound(err) {
 		diagnostics.AddWarning(

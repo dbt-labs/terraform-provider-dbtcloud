@@ -76,11 +76,8 @@ func TestRead_404RemovesResourceFromState(t *testing.T) {
 	}
 }
 
-// TestRead_KeepsResourceInStateWhenItMayStillExist checks the other side of
-// TestRead_404RemovesResourceFromState: when the answer is not a "not found"
-// from the dbt Cloud API, Read has to fail and leave the state alone.
-// Removing the credential here would make the next plan create a duplicate
-// and orphan the original.
+// TestRead_KeepsResourceInStateWhenItMayStillExist checks that Read fails and
+// keeps the state when the response is not a "not found" from the API.
 func TestRead_KeepsResourceInStateWhenItMayStillExist(t *testing.T) {
 	testCases := []struct {
 		name        string

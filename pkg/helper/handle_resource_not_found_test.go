@@ -15,15 +15,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-// TestHandleResourceNotFound drives the real client against a fake API and
-// hands the resulting error to HandleResourceNotFound, the way a resource's
-// Read does.
-//
-// Only a "not found" answer from the dbt Cloud API may remove the resource
-// from the state. Anything else (a 404 from something that is not the dbt
-// Cloud API, a bad request, a server error) has to be left for the caller to
-// report as an error. Dropping the resource in those cases makes the next
-// plan create a duplicate and orphans the original.
+// TestHandleResourceNotFound checks that only a "not found" from the API
+// removes the resource from state.
 func TestHandleResourceNotFound(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -40,8 +33,7 @@ func TestHandleResourceNotFound(t *testing.T) {
 			wantRemoved: true,
 		},
 		{
-			// The getter itself reports an inactive (soft-deleted) service
-			// token as not found, without the API returning a 404.
+			// The getter reports an inactive service token as not found.
 			name:        "200 with a soft-deleted resource",
 			statusCode:  http.StatusOK,
 			contentType: "application/json",
@@ -49,10 +41,7 @@ func TestHandleResourceNotFound(t *testing.T) {
 			wantRemoved: true,
 		},
 		{
-			// The API words every 404 like this, so a resource the token is
-			// not allowed to see looks the same as a deleted one. Both count
-			// as not found: a user who cannot see a resource is allowed to
-			// create a new one.
+			// A user who cannot see a resource is allowed to create a new one.
 			name:        "404 from the API that mentions permissions",
 			statusCode:  http.StatusNotFound,
 			contentType: "application/json",
@@ -129,8 +118,7 @@ func TestHandleResourceNotFound(t *testing.T) {
 	}
 }
 
-// newPopulatedState returns a state that holds one resource, so a test can
-// tell whether HandleResourceNotFound removed it.
+// newPopulatedState returns a state that holds one resource.
 func newPopulatedState(ctx context.Context, t *testing.T) tfsdk.State {
 	t.Helper()
 
