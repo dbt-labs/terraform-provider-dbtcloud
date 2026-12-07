@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/dbt_cloud"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
@@ -198,12 +199,10 @@ func ConvertStringPointer(s *string) types.String {
 	return types.StringNull()
 }
 
-// HandleResourceNotFound checks if err is a "resource-not-found" error.
-// If so, it adds a warning diagnostic, removes the resource from state, and returns true.
-// The caller should return immediately when this returns true.
-// resourceName is used in the warning message, e.g. "project", "webhook".
+// HandleResourceNotFound removes the resource from state with a warning and returns true
+// if err means the resource no longer exists. resourceName is used in the warning.
 func HandleResourceNotFound(ctx context.Context, err error, diagnostics *diag.Diagnostics, state *tfsdk.State, resourceName string) bool {
-	if strings.HasPrefix(err.Error(), "resource-not-found") {
+	if dbt_cloud.IsResourceNotFound(err) {
 		diagnostics.AddWarning(
 			"Resource not found",
 			fmt.Sprintf("The %s was not found and has been removed from the state.", resourceName),

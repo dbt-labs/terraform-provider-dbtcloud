@@ -2,6 +2,7 @@ package dbt_cloud
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -113,6 +114,33 @@ type APIError struct {
 		IsSuccess        bool   `json:"is_success"`
 		UserMessage      string `json:"user_message"`
 	} `json:"status"`
+}
+
+// ResponseError is returned for 400 and 404 API responses.
+type ResponseError struct {
+	StatusCode int
+	// ResourceNotFound is true when the API answered that the resource does not exist.
+	ResourceNotFound bool
+	message          string
+}
+
+func (e *ResponseError) Error() string {
+	return e.message
+}
+
+// IsResourceNotFound reports whether err means that the resource no longer exists.
+func IsResourceNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	var responseErr *ResponseError
+	if errors.As(err, &responseErr) {
+		return responseErr.ResourceNotFound
+	}
+
+	// Errors created by getters, e.g. for an inactive service token.
+	return strings.HasPrefix(err.Error(), "resource-not-found")
 }
 
 // NewClient -
@@ -267,30 +295,51 @@ func (c *Client) attemptRequest(req *http.Request) ([]byte, int, error) {
 		isResourceNotFound, apiErr, parseErr := parseAPIError(body)
 		if parseErr != nil {
 			// If we can't parse the error, return a generic 404
-			return nil, statusCode, fmt.Errorf("resource-not-found (status 404): URL: %s, Response: %s", req.URL, body)
+			return nil, statusCode, &ResponseError{
+				StatusCode:       statusCode,
+				ResourceNotFound: false,
+				message:          fmt.Sprintf("resource-not-found (status 404): URL: %s, Response: %s", req.URL, body),
+			}
 		}
 
 		if isResourceNotFound {
 			// Check if the error message mentions permissions - this is a common pattern in dbt Cloud API
 			userMsg := strings.ToLower(apiErr.Status.UserMessage)
 			if strings.Contains(userMsg, "permission") || strings.Contains(userMsg, "proper permissions") {
-				return nil, statusCode, fmt.Errorf("resource-not-found-permissions: The resource was not found, but this may be due to insufficient permissions. The API token may not have access to this resource or the environment it belongs to.\n\nStatus: 404\nURL: %s\nMessage: %s", req.URL, apiErr.Status.UserMessage)
+				// The API uses this wording for deleted resources too, so it counts as not found.
+				return nil, statusCode, &ResponseError{
+					StatusCode:       statusCode,
+					ResourceNotFound: true,
+					message:          fmt.Sprintf("resource-not-found-permissions: The resource was not found, but this may be due to insufficient permissions. The API token may not have access to this resource or the environment it belongs to.\n\nStatus: 404\nURL: %s\nMessage: %s", req.URL, apiErr.Status.UserMessage),
+				}
 			}
 
 			// For GET requests or DELETE operations, this is typically a legitimate not-found
 			// (DELETE gets 404 when resource already deleted, which is fine)
 			if req.Method == "GET" || req.Method == "DELETE" {
-				return nil, statusCode, fmt.Errorf("resource-not-found: %s", req.URL)
+				return nil, statusCode, &ResponseError{
+					StatusCode:       statusCode,
+					ResourceNotFound: true,
+					message:          fmt.Sprintf("resource-not-found: %s", req.URL),
+				}
 			}
 
 			// For POST/PUT on non-permission 404s, provide additional context
 			// This helps with update/create operations that fail due to permissions
-			return nil, statusCode, fmt.Errorf("resource-not-found: The resource was not found. If you are updating a resource, this may indicate insufficient permissions.\n\nStatus: 404\nURL: %s\nMessage: %s", req.URL, apiErr.Status.UserMessage)
+			return nil, statusCode, &ResponseError{
+				StatusCode:       statusCode,
+				ResourceNotFound: true,
+				message:          fmt.Sprintf("resource-not-found: The resource was not found. If you are updating a resource, this may indicate insufficient permissions.\n\nStatus: 404\nURL: %s\nMessage: %s", req.URL, apiErr.Status.UserMessage),
+			}
 		}
 	}
 
 	if statusCode == 400 {
-		return nil, statusCode, fmt.Errorf("resource-not-found: %s", body)
+		return nil, statusCode, &ResponseError{
+			StatusCode:       statusCode,
+			ResourceNotFound: false,
+			message:          fmt.Sprintf("resource-not-found: %s", body),
+		}
 	}
 
 	// Handle permission errors (401 Unauthorized, 403 Forbidden)
