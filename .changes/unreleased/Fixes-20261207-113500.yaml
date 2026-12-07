@@ -1,3 +1,0 @@
-kind: Fixes
-body: stop removing a resource from the state when reading it fails with an HTTP 400 or with a 404 that did not come from the dbt Cloud API (e.g. a proxy or a wrong host URL); these are now reported as errors instead of making the next plan recreate the resource
-time: 2026-12-07T11:35:00.000000+00:00
