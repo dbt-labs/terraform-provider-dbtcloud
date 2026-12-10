@@ -44,6 +44,9 @@ var resourceSchema = resource_schema.Schema{
 			Optional:    true,
 			Computed:    true,
 			Description: "How the credential authenticates: `ActiveDirectoryPassword`, `ServicePrincipal` or `external_oauth` (per-developer Microsoft Entra sign-in, which needs an OAuth configuration on the connection). When not set, it is `ServicePrincipal` without a `user` and `ActiveDirectoryPassword` with one.",
+			PlanModifiers: []planmodifier.String{
+				inferAuthenticationModifier{},
+			},
 			Validators: []validator.String{
 				stringvalidator.OneOf(
 					authenticationActiveDirectoryPassword,
