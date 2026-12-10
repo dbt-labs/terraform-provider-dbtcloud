@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/dbt_cloud"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
@@ -27,6 +28,20 @@ func EmptySetDefault(elemType attr.Type) defaults.Set {
 // ResolveWriteOnlyString returns the write-only value if set, otherwise falls
 // back to the regular attribute value. Use this to resolve _wo / non-_wo pairs
 // in resource Create and Update methods.
+//
+// Things to know when using write-only (_wo) attributes:
+//   - Write-only values are null in the plan and in the state, they only exist in
+//     the config. Pass the value read from req.Config as writeOnlyValue, reading it
+//     from req.Plan silently resolves to an empty string.
+//   - Terraform never stores the value, so changes are detected with a companion
+//     _wo_version attribute. Compare the versions between state and plan to decide
+//     whether the secret has to be sent again, not the _wo value.
+//   - Set the state from the plan and not from the API response, which does not
+//     contain secrets. Keep the _wo attribute null and carry the version over.
+//   - Validators on these attributes must use relative paths, as the schemas can be
+//     nested (see PreferWriteOnlyAttributeValidator).
+//
+// More details in .agents/skills/write-only-attributes/SKILL.md.
 func ResolveWriteOnlyString(writeOnlyValue, regularValue types.String) string {
 	if !writeOnlyValue.IsNull() {
 		return writeOnlyValue.ValueString()
@@ -144,27 +159,6 @@ func TypesListInt64SliceToInt64Slice(list types.List) []int64 {
 	return result
 }
 
-func SliceStringToTypesSetInt64Value(slice []string) (types.Set, diag.Diagnostics) {
-	if len(slice) == 0 {
-		return types.SetNull(types.Int64Type), diag.Diagnostics{}
-	}
-	attrValues := make([]attr.Value, len(slice))
-	for i, v := range slice {
-		val, _ := strconv.Atoi(v)
-		attrValues[i] = types.Int64Value(int64(val))
-	}
-	return types.SetValue(types.Int64Type, attrValues)
-}
-
-func TypesSetInt64ToInt64Slice(set types.Set) []int64 {
-	elements := set.Elements()
-	result := make([]int64, len(elements))
-	for i, v := range elements {
-		result[i] = v.(types.Int64).ValueInt64()
-	}
-	return result
-}
-
 func TypesListStringToStringSlice(list types.List) []string {
 	elements := list.Elements()
 	result := make([]string, len(elements))
@@ -180,14 +174,6 @@ func SliceStringToTypesListStringValue(slice []string) (types.List, diag.Diagnos
 		attrValues[i] = types.StringValue(v)
 	}
 	return types.ListValue(types.StringType, attrValues)
-}
-
-func SliceStringToTypesSetStringValue(slice []string) (types.Set, diag.Diagnostics) {
-	attrValues := make([]attr.Value, len(slice))
-	for i, v := range slice {
-		attrValues[i] = types.StringValue(v)
-	}
-	return types.SetValue(types.StringType, attrValues)
 }
 
 func SliceStringToSliceInt64(slice []string) []int64 {
@@ -213,12 +199,10 @@ func ConvertStringPointer(s *string) types.String {
 	return types.StringNull()
 }
 
-// HandleResourceNotFound checks if err is a "resource-not-found" error.
-// If so, it adds a warning diagnostic, removes the resource from state, and returns true.
-// The caller should return immediately when this returns true.
-// resourceName is used in the warning message, e.g. "project", "webhook".
+// HandleResourceNotFound removes the resource from state with a warning and returns true
+// if err means the resource no longer exists. resourceName is used in the warning.
 func HandleResourceNotFound(ctx context.Context, err error, diagnostics *diag.Diagnostics, state *tfsdk.State, resourceName string) bool {
-	if strings.HasPrefix(err.Error(), "resource-not-found") {
+	if dbt_cloud.IsResourceNotFound(err) {
 		diagnostics.AddWarning(
 			"Resource not found",
 			fmt.Sprintf("The %s was not found and has been removed from the state.", resourceName),

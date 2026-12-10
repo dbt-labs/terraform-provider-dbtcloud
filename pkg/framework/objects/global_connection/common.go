@@ -50,6 +50,11 @@ func readGeneric(
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
 		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
+		}
 
 		// snowflake settings
 		state.SnowflakeConfig.Account = types.StringPointerValue(snowflakeCfg.Account)
@@ -94,6 +99,20 @@ func readGeneric(
 		state.Name = types.StringPointerValue(common.Name)
 		state.IsSshTunnelEnabled = types.BoolPointerValue(common.IsSshTunnelEnabled)
 
+		// Derive use_latest_adapter from the adapter version returned by the API so that
+		// imported (and refreshed) bigquery_v1 connections round-trip correctly instead of
+		// leaving use_latest_adapter unset, which the resource's ModifyPlan guard then
+		// misreads as a user-requested adapter change.
+		//
+		// Only a v1 connection gets a value. On the resource the attribute is Optional
+		// with no default, so writing false for a v0 connection drifts against every
+		// configuration that leaves it unset.
+		if adapterVersion == bigqueryCfg.LatestAdapterVersion() {
+			state.BigQueryConfig.UseLatestAdapter = types.BoolValue(true)
+		} else if !state.BigQueryConfig.UseLatestAdapter.IsNull() {
+			state.BigQueryConfig.UseLatestAdapter = types.BoolValue(false)
+		}
+
 		// nullable common fields
 		if !common.PrivateLinkEndpointId.IsNull() {
 			state.PrivateLinkEndpointId = types.StringValue(common.PrivateLinkEndpointId.MustGet())
@@ -104,6 +123,11 @@ func readGeneric(
 			state.OauthConfigurationId = types.Int64Value(common.OauthConfigurationId.MustGet())
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
+		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
 		}
 
 		// BigQuery settings
@@ -260,6 +284,11 @@ func readGeneric(
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
 		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
+		}
 
 		// Databricks settings
 		state.DatabricksConfig.Host = types.StringPointerValue(databricksCfg.Host)
@@ -320,6 +349,11 @@ func readGeneric(
 			state.OauthConfigurationId = types.Int64Value(common.OauthConfigurationId.MustGet())
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
+		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
 		}
 
 		// Redshift settings
@@ -387,6 +421,11 @@ func readGeneric(
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
 		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
+		}
 
 		// Postgres settings
 		state.PostgresConfig.HostName = types.StringPointerValue(postgresCfg.HostName)
@@ -448,6 +487,11 @@ func readGeneric(
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
 		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
+		}
 
 		// Fabric settings
 		state.FabricConfig.Server = types.StringPointerValue(fabricCfg.Server)
@@ -492,6 +536,11 @@ func readGeneric(
 			state.OauthConfigurationId = types.Int64Value(common.OauthConfigurationId.MustGet())
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
+		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
 		}
 
 		// Synapse settings
@@ -538,6 +587,11 @@ func readGeneric(
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
 		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
+		}
 
 		// Starburst settings
 		state.StarburstConfig.Method = types.StringPointerValue(starburstCfg.Method)
@@ -579,6 +633,11 @@ func readGeneric(
 			state.OauthConfigurationId = types.Int64Value(common.OauthConfigurationId.MustGet())
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
+		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
 		}
 
 		// Athena settings
@@ -675,6 +734,11 @@ func readGeneric(
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
 		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
+		}
 
 		// Spark settings
 		state.ApacheSparkConfig.Method = types.StringPointerValue(sparkCfg.Method)
@@ -737,6 +801,11 @@ func readGeneric(
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
 		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
+		}
 
 		// Teradata settings
 		state.TeradataConfig.Host = types.StringPointerValue(teradataCfg.Host)
@@ -776,6 +845,11 @@ func readGeneric(
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
 		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
+		}
 
 		// Salesforce settings
 		state.SalesforceConfig.LoginURL = types.StringPointerValue(salesforceCfg.LoginURL)
@@ -811,6 +885,11 @@ func readGeneric(
 			state.OauthConfigurationId = types.Int64Value(common.OauthConfigurationId.MustGet())
 		} else {
 			state.OauthConfigurationId = types.Int64Null()
+		}
+		if common.AnalyticsCredentialsId.IsSpecified() && !common.AnalyticsCredentialsId.IsNull() {
+			state.AnalyticsCredentialsId = types.Int64Value(common.AnalyticsCredentialsId.MustGet())
+		} else {
+			state.AnalyticsCredentialsId = types.Int64Null()
 		}
 
 		state.ClickhouseConfig.Host = types.StringPointerValue(clickhouseCfg.Host)

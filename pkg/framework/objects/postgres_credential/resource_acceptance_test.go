@@ -67,7 +67,7 @@ func TestAccDbtCloudPostgresCredentialResource(t *testing.T) {
 		ResourceName:            "dbtcloud_postgres_credential.test_credential",
 		ImportState:             true,
 		ImportStateVerify:       true,
-		ImportStateVerifyIgnore: []string{"password", "semantic_layer_credential"},
+		ImportStateVerifyIgnore: []string{"password"},
 	}
 
 	resource.ParallelTest(t, resource.TestCase{
@@ -428,8 +428,6 @@ func verifyBugIsFixed(t *testing.T, tracker *APICallTracker) resource.TestCheckF
 }
 
 func TestAccDbtCloudPostgresCredentialResourceWriteOnly(t *testing.T) {
-	t.Skip("Requires Terraform >= 1.11")
-
 	projectName := strings.ToUpper(acctest.RandStringFromCharSet(10, acctest.CharSetAlpha))
 	defaultSchema := strings.ToUpper(acctest.RandStringFromCharSet(10, acctest.CharSetAlpha))
 	username := strings.ToUpper(acctest.RandStringFromCharSet(10, acctest.CharSetAlpha))
@@ -500,7 +498,6 @@ func TestAccDbtCloudPostgresCredentialResourceWriteOnly(t *testing.T) {
 				ImportStateVerifyIgnore: []string{
 					"password",
 					"password_wo", "password_wo_version",
-					"semantic_layer_credential",
 				},
 			},
 		},

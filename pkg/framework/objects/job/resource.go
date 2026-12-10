@@ -500,7 +500,7 @@ func (j *jobResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 	state.ExecuteSteps = helper.SliceStringToSliceTypesString(retrievedJob.ExecuteSteps)
 
 	if retrievedJob.DbtVersion != nil {
-		state.DbtVersion = types.StringValue(*retrievedJob.DbtVersion)
+		state.DbtVersion = helper.DbtVersionFromAPI(state.DbtVersion, *retrievedJob.DbtVersion)
 	} else {
 		state.DbtVersion = types.StringNull()
 	}
@@ -663,6 +663,12 @@ func (j *jobResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 
 	if state.SelfDeferring.IsNull() {
 		state.SelfDeferring = types.BoolValue(selfDeferring)
+	}
+
+	// validate_execute_steps only exists in the provider, so the API never
+	// returns it and an imported job has no value for it.
+	if state.ValidateExecuteSteps.IsNull() {
+		state.ValidateExecuteSteps = types.BoolValue(false)
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)

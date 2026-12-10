@@ -44,10 +44,10 @@ resource "dbtcloud_environment" "dev_environment" {
   // credential_id is not actionable for development environments
 }
 
-// Deployment environment with a primary profile (binds connection + credentials via profile)
-// NOTE: avoid setting connection_id, credential_id, or extended_attributes_id alongside
-// primary_profile_id — dbt Cloud may propagate the environment's values onto the profile,
-// overwriting the profile's own settings and affecting other environments sharing that profile.
+// Deployment environment with a primary profile (connection and credentials come from the profile)
+// NOTE: do not set connection_id, credential_id, or extended_attributes_id alongside
+// primary_profile_id. Manage those values on the dbtcloud_profile resource instead, since a
+// profile can be shared by several environments.
 resource "dbtcloud_environment" "profiled_environment" {
   dbt_version        = "latest"
   name               = "Staging"
@@ -72,13 +72,13 @@ resource "dbtcloud_environment" "profiled_environment" {
 - `connection_id` (Number) A connection ID (used with Global Connections)
 - `credential_id` (Number) The Credential ID for this environment. A credential is not actionable for development environments, as users have to set their own development credentials in dbt Cloud.
 - `custom_branch` (String) The custom branch name to use
-- `dbt_version` (String) Version number of dbt to use in this environment. It needs to be in the format `major.minor.0-latest` (e.g. `1.5.0-latest`), `major.minor.0-pre`, `compatible`, `extended`, `versionless`, `latest`, `fallback`, or one of the Fusion release tracks (`latest-fusion`, `fusion-stable`, `fusion-extended`, `fusion-nightly`, `fusion-fallback`). While `versionless` is still supported, using `latest` is recommended. Defaults to `latest` if no version is provided
+- `dbt_version` (String) Version number of dbt to use in this environment. It needs to be in the format `major.minor.0-latest` (e.g. `1.5.0-latest`), `major.minor.0-pre`, `compatible`, `extended`, `versionless`, `latest`, `fallback`, or one of the Fusion release tracks (`latest-fusion`, `fusion-stable`, `fusion-extended`, `fusion-nightly`, `fusion-fallback`), or an equivalent `v1-` or `v2-` spelling (`v1-latest`, `v1-compatible`, `v1-extended`, `v2-stable`, `v2-extended`, `v2-nightly`, `v2-fallback`). The `v1-` and `v2-` spellings are accepted only when they are enabled for your dbt account. While `versionless` is still supported, using `latest` is recommended. Defaults to `latest` if no version is provided
 - `deployment_type` (String) The type of environment. Only valid for environments of type 'deployment' and for now can only be 'production', 'staging' or left empty for generic environments
 - `enable_dbt_state` (Boolean) Whether to enable dbt State in this environment. A job inherits it with `cost_optimization_features = ["inherit_environment"]`.
 - `enable_model_query_history` (Boolean) Whether to enable model query history in this environment. As of Oct 2024, works only for Snowflake and BigQuery.
 - `extended_attributes_id` (Number) The ID of the extended attributes applied
 - `is_active` (Boolean) Whether the environment is active
-- `primary_profile_id` (Number) The ID of the primary profile for this environment. A profile ties together a connection and credentials. Only applicable to deployment environments. ~> Setting `primary_profile_id` alongside `connection_id`, `credential_id`, or `extended_attributes_id` will produce an error. When a profile is assigned, the API determines those values from the profile. Manage connection, credentials, and extended attributes through the `dbtcloud_profile` resource instead.
+- `primary_profile_id` (Number) The ID of the primary profile for this environment. A profile ties together a connection and credentials. Only applicable to deployment environments. ~> Setting `primary_profile_id` alongside `connection_id`, `credential_id`, or `extended_attributes_id` will produce an error. Those values belong to the profile. Manage connection, credentials, and extended attributes through the `dbtcloud_profile` resource instead.
 - `use_custom_branch` (Boolean) Whether to use a custom git branch in this environment
 
 ### Read-Only

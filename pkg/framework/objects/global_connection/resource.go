@@ -143,9 +143,11 @@ func (r *globalConnectionResource) Create(
 	req resource.CreateRequest,
 	resp *resource.CreateResponse,
 ) {
-	var plan GlobalConnectionResourceModel
+	var plan, config GlobalConnectionResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	// write-only attributes are only available in the config, not in the plan
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -203,7 +205,7 @@ func (r *globalConnectionResource) Create(
 			ProjectID:               plan.BigQueryConfig.GCPProjectID.ValueStringPointer(),
 			TimeoutSeconds:          plan.BigQueryConfig.TimeoutSeconds.ValueInt64Pointer(),
 			PrivateKeyID:            plan.BigQueryConfig.PrivateKeyID.ValueStringPointer(),
-			PrivateKey:              plan.BigQueryConfig.PrivateKey.ValueStringPointer(),
+			PrivateKey:              resolveBigQueryPrivateKey(config.BigQueryConfig.PrivateKeyWo, plan.BigQueryConfig.PrivateKey),
 			ClientEmail:             plan.BigQueryConfig.ClientEmail.ValueStringPointer(),
 			ClientID:                plan.BigQueryConfig.ClientID.ValueStringPointer(),
 			AuthURI:                 plan.BigQueryConfig.AuthURI.ValueStringPointer(),
@@ -307,6 +309,7 @@ func (r *globalConnectionResource) Create(
 
 		// preserve sensitive fields from the plan
 		newState.BigQueryConfig.PrivateKey = plan.BigQueryConfig.PrivateKey
+		newState.BigQueryConfig.PrivateKeyWoVersion = plan.BigQueryConfig.PrivateKeyWoVersion
 		newState.BigQueryConfig.ApplicationID = plan.BigQueryConfig.ApplicationID
 		newState.BigQueryConfig.ApplicationSecret = plan.BigQueryConfig.ApplicationSecret
 		newState.AdapterVersion = types.StringValue(adapterVersion)
@@ -734,6 +737,11 @@ func (r *globalConnectionResource) Create(
 		panic("Unknown connection type")
 	}
 
+	// An analytics credential can only be created for an existing connection, so a new connection
+	// has none. A refresh reads the value once a credential is attached.
+	if plan.AnalyticsCredentialsId.IsUnknown() {
+		plan.AnalyticsCredentialsId = types.Int64Null()
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -791,10 +799,12 @@ func (r *globalConnectionResource) Update(
 	req resource.UpdateRequest,
 	resp *resource.UpdateResponse,
 ) {
-	var plan, state GlobalConnectionResourceModel
+	var plan, state, config GlobalConnectionResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	// write-only attributes are only available in the config, not in the plan
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 
 	if resp.Diagnostics.HasError() {
 		return
@@ -900,7 +910,9 @@ func (r *globalConnectionResource) Update(
 		if plan.BigQueryConfig.GCPProjectID != state.BigQueryConfig.GCPProjectID {
 			warehouseConfigChanges.ProjectID = plan.BigQueryConfig.GCPProjectID.ValueStringPointer()
 		}
-		if plan.BigQueryConfig.TimeoutSeconds != state.BigQueryConfig.TimeoutSeconds {
+		// timeout_seconds is a bigquery_v0-only field; the API rejects it for bigquery_v1
+		if !plan.BigQueryConfig.UseLatestAdapter.ValueBool() &&
+			plan.BigQueryConfig.TimeoutSeconds != state.BigQueryConfig.TimeoutSeconds {
 			warehouseConfigChanges.TimeoutSeconds = plan.BigQueryConfig.TimeoutSeconds.ValueInt64Pointer()
 		}
 		if plan.BigQueryConfig.JobExecutionTimeoutSeconds != state.BigQueryConfig.JobExecutionTimeoutSeconds {
@@ -913,8 +925,12 @@ func (r *globalConnectionResource) Update(
 		if plan.BigQueryConfig.PrivateKeyID != state.BigQueryConfig.PrivateKeyID {
 			warehouseConfigChanges.PrivateKeyID = plan.BigQueryConfig.PrivateKeyID.ValueStringPointer()
 		}
-		if plan.BigQueryConfig.PrivateKey != state.BigQueryConfig.PrivateKey {
-			warehouseConfigChanges.PrivateKey = plan.BigQueryConfig.PrivateKey.ValueStringPointer()
+		if plan.BigQueryConfig.PrivateKey != state.BigQueryConfig.PrivateKey ||
+			plan.BigQueryConfig.PrivateKeyWoVersion != state.BigQueryConfig.PrivateKeyWoVersion {
+			warehouseConfigChanges.PrivateKey = resolveBigQueryPrivateKey(
+				config.BigQueryConfig.PrivateKeyWo,
+				plan.BigQueryConfig.PrivateKey,
+			)
 		}
 		if plan.BigQueryConfig.ClientEmail != state.BigQueryConfig.ClientEmail {
 			warehouseConfigChanges.ClientEmail = plan.BigQueryConfig.ClientEmail.ValueStringPointer()
@@ -1750,21 +1766,9 @@ func (r *globalConnectionResource) handleSSHTunnelUpdates(
 ) (*SSHTunnelConfig, error) {
 	c := dbt_cloud.NewGlobalConnectionClient[dbt_cloud.RedshiftConfig](r.client)
 	if sshTunnelPlan == nil && sshTunnelState != nil {
-		// delete the encryption
-		valueID := sshTunnelState.ID.ValueInt64()
-		sshTunnelPayload := dbt_cloud.GlobalConnectionEncryptionPayload{
-			ID:           &valueID,
-			AccountID:    accountID,
-			ConnectionID: connectionID,
-			Username:     sshTunnelState.Username.ValueString(),
-			Port:         sshTunnelState.Port.ValueInt64(),
-			HostName:     sshTunnelState.HostName.ValueString(),
-			State:        dbt_cloud.STATE_DELETED,
-		}
-		_, err := c.CreateUpdateEncryption(sshTunnelPayload)
-		if err != nil {
-			return nil, err
-		}
+		// nothing to call: the connection update that came first leaves the tunnel disabled, and the
+		// server removes the tunnel with it
+		return nil, nil
 	} else if sshTunnelPlan != nil && sshTunnelState == nil {
 		// create the encryption
 		sshPayload := dbt_cloud.GlobalConnectionEncryptionPayload{
@@ -1809,4 +1813,13 @@ func (r *globalConnectionResource) handleSSHTunnelUpdates(
 		}
 	}
 	return sshTunnelPlan, nil
+}
+
+// resolveBigQueryPrivateKey returns the write-only private key when set, otherwise the
+// regular one. It stays nil when neither is set so that nothing is sent to the API.
+func resolveBigQueryPrivateKey(writeOnly, regular types.String) *string {
+	if !writeOnly.IsNull() {
+		return writeOnly.ValueStringPointer()
+	}
+	return regular.ValueStringPointer()
 }
