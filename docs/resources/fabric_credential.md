@@ -18,6 +18,7 @@ Fabric credential resource
 # when using AD authentication
 resource "dbtcloud_fabric_credential" "my_fabric_cred_ad" {
   project_id           = dbtcloud_project.dbt_project.id
+  adapter_type         = "fabric"
   schema               = "my_schema"
   user                 = "my_user"
   password             = "my_password"
@@ -27,6 +28,7 @@ resource "dbtcloud_fabric_credential" "my_fabric_cred_ad" {
 # when using service principal authentication
 resource "dbtcloud_fabric_credential" "my_fabric_cred_serv_princ" {
   project_id           = dbtcloud_project.dbt_project.id
+  adapter_type         = "fabric"
   schema               = "my_schema"
   client_id            = "my_client_id"
   tenant_id            = "my_tenant_id"
@@ -40,6 +42,7 @@ resource "dbtcloud_fabric_credential" "my_fabric_cred_serv_princ" {
 # Do not set the user, password, tenant, client or secret fields with this authentication.
 resource "dbtcloud_fabric_credential" "my_fabric_cred_external_oauth" {
   project_id     = dbtcloud_project.dbt_project.id
+  adapter_type   = "fabric"
   schema         = "my_schema"
   authentication = "external_oauth"
 }
@@ -61,6 +64,7 @@ variable "fabric_client_secret" {
 # when using AD authentication with write-only password
 resource "dbtcloud_fabric_credential" "my_fabric_cred_ad_wo" {
   project_id           = dbtcloud_project.dbt_project.id
+  adapter_type         = "fabric"
   schema               = "my_schema"
   user                 = "my_user"
   password_wo          = var.fabric_password
@@ -71,6 +75,7 @@ resource "dbtcloud_fabric_credential" "my_fabric_cred_ad_wo" {
 # when using service principal authentication with write-only client secret
 resource "dbtcloud_fabric_credential" "my_fabric_cred_serv_princ_wo" {
   project_id               = dbtcloud_project.dbt_project.id
+  adapter_type             = "fabric"
   schema                   = "my_schema"
   client_id                = "my_client_id"
   tenant_id                = "my_tenant_id"
