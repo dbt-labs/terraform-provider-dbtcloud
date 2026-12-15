@@ -1,0 +1,3 @@
+kind: Changes
+body: Accept the `fusion-preview` release track and its `v2-preview` alias as dbt versions.
+time: 2026-12-14T18:28:26.000000+00:00

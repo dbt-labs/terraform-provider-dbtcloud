@@ -44,7 +44,7 @@ func (v DbtVersionValidator) ValidateString(ctx context.Context, req validator.S
 // the Fusion release tracks.
 func IsFusionVersion(dbtVersion string) bool {
 	switch CanonicalDbtVersion(dbtVersion) {
-	case "latest-fusion", "fusion-stable", "fusion-extended", "fusion-nightly", "fusion-fallback":
+	case "latest-fusion", "fusion-stable", "fusion-extended", "fusion-nightly", "fusion-preview", "fusion-fallback":
 		return true
 	}
 	return false
@@ -61,6 +61,7 @@ var dbtReleaseTracks = []string{
 	"fusion-stable",
 	"fusion-extended",
 	"fusion-nightly",
+	"fusion-preview",
 	"fusion-fallback",
 }
 
@@ -74,6 +75,7 @@ var dbtVersionAliases = map[string]string{
 	"v2-stable":     "fusion-stable",
 	"v2-extended":   "fusion-extended",
 	"v2-nightly":    "fusion-nightly",
+	"v2-preview":    "fusion-preview",
 	"v2-fallback":   "fusion-fallback",
 }
 
