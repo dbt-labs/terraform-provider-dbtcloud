@@ -32,7 +32,6 @@ func TestDbtVersionValidator(t *testing.T) {
 		{name: "valid - fusion-stable", val: types.StringValue("fusion-stable")},
 		{name: "valid - fusion-extended", val: types.StringValue("fusion-extended")},
 		{name: "valid - fusion-nightly", val: types.StringValue("fusion-nightly")},
-		{name: "valid - fusion-preview", val: types.StringValue("fusion-preview")},
 		{name: "valid - fusion-fallback", val: types.StringValue("fusion-fallback")},
 
 		// Legacy aliases
@@ -61,6 +60,7 @@ func TestDbtVersionValidator(t *testing.T) {
 		{name: "invalid - empty string", val: types.StringValue(""), expectError: true},
 		{name: "invalid - arbitrary text", val: types.StringValue("garbage"), expectError: true},
 		{name: "invalid - unknown fusion variant", val: types.StringValue("fusion-experimental"), expectError: true},
+		{name: "invalid - fusion-preview is spelled v2-preview", val: types.StringValue("fusion-preview"), expectError: true},
 		{name: "invalid - bare semver", val: types.StringValue("1.5.0"), expectError: true},
 		{name: "invalid - patch suffix not allowed", val: types.StringValue("1.5.1-latest"), expectError: true},
 		{name: "invalid - missing suffix", val: types.StringValue("1.5.0-"), expectError: true},
@@ -158,8 +158,9 @@ func TestEveryDbtVersionAliasIsValid(t *testing.T) {
 				Path:        path.Root("dbt_version"),
 				ConfigValue: types.StringValue(v),
 			}, &response)
-			if response.Diagnostics.HasError() {
-				t.Errorf("validator rejects %q: %s", v, response.Diagnostics.Errors()[0].Detail())
+			wantError := slices.Contains(aliasOnlyReleaseTracks, v)
+			if response.Diagnostics.HasError() != wantError {
+				t.Errorf("validator error for %q = %v, want %v", v, response.Diagnostics.HasError(), wantError)
 			}
 		}
 	}
@@ -180,7 +181,7 @@ func TestDbtVersionFromAPI(t *testing.T) {
 		{name: "config versionless, API latest", configured: types.StringValue("versionless"), apiVersion: "latest", expected: types.StringValue("versionless")},
 		{name: "config versionless, API v1-latest", configured: types.StringValue("versionless"), apiVersion: "v1-latest", expected: types.StringValue("versionless")},
 		{name: "config fusion-stable, API v2-stable", configured: types.StringValue("fusion-stable"), apiVersion: "v2-stable", expected: types.StringValue("fusion-stable")},
-		{name: "config fusion-preview, API v2-preview", configured: types.StringValue("fusion-preview"), apiVersion: "v2-preview", expected: types.StringValue("fusion-preview")},
+		{name: "config v2-preview, API fusion-preview", configured: types.StringValue("v2-preview"), apiVersion: "fusion-preview", expected: types.StringValue("v2-preview")},
 		{name: "config v2-fallback, API fusion-fallback", configured: types.StringValue("v2-fallback"), apiVersion: "fusion-fallback", expected: types.StringValue("v2-fallback")},
 		{name: "different version", configured: types.StringValue("latest"), apiVersion: "v2-stable", expected: types.StringValue("v2-stable")},
 		{name: "latest-fusion is not fusion-stable", configured: types.StringValue("latest-fusion"), apiVersion: "fusion-stable", expected: types.StringValue("fusion-stable")},
@@ -210,7 +211,7 @@ func TestKeepEquivalentDbtVersion(t *testing.T) {
 		{name: "import: config latest, state v1-latest", state: types.StringValue("v1-latest"), plan: types.StringValue("latest"), expected: types.StringValue("v1-latest")},
 		{name: "respelled config", state: types.StringValue("latest"), plan: types.StringValue("v1-latest"), expected: types.StringValue("latest")},
 		{name: "fusion alias", state: types.StringValue("v2-stable"), plan: types.StringValue("fusion-stable"), expected: types.StringValue("v2-stable")},
-		{name: "preview alias", state: types.StringValue("v2-preview"), plan: types.StringValue("fusion-preview"), expected: types.StringValue("v2-preview")},
+		{name: "preview alias", state: types.StringValue("fusion-preview"), plan: types.StringValue("v2-preview"), expected: types.StringValue("fusion-preview")},
 		{name: "versionless", state: types.StringValue("latest"), plan: types.StringValue("versionless"), expected: types.StringValue("latest")},
 		{name: "different version", state: types.StringValue("latest"), plan: types.StringValue("v2-stable"), expected: types.StringValue("v2-stable")},
 		{name: "latest-fusion is not fusion-stable", state: types.StringValue("fusion-stable"), plan: types.StringValue("latest-fusion"), expected: types.StringValue("latest-fusion")},
