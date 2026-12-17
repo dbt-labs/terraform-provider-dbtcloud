@@ -166,6 +166,35 @@ func TestEveryDbtVersionAliasIsValid(t *testing.T) {
 	}
 }
 
+func TestAliasOnlyReleaseTrackValidator(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		val         types.String
+		expectError bool
+	}{
+		{val: types.StringValue("fusion-preview"), expectError: true},
+		{val: types.StringValue("v2-preview")},
+		{val: types.StringValue("fusion-stable")},
+		{val: types.StringValue("1.7.0-latest")},
+		{val: types.StringNull()},
+	} {
+		t.Run(tc.val.String(), func(t *testing.T) {
+			t.Parallel()
+
+			resp := &validator.StringResponse{}
+			AliasOnlyReleaseTrackValidator().ValidateString(context.Background(), validator.StringRequest{
+				Path:        path.Root("dbt_version"),
+				ConfigValue: tc.val,
+			}, resp)
+
+			if resp.Diagnostics.HasError() != tc.expectError {
+				t.Errorf("expected error=%v, got diagnostics: %v", tc.expectError, resp.Diagnostics)
+			}
+		})
+	}
+}
+
 func TestDbtVersionFromAPI(t *testing.T) {
 	t.Parallel()
 

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -67,6 +68,11 @@ var dbtReleaseTracks = []string{
 
 // Release tracks that config spells only by their alias, so they are left out of the validator.
 var aliasOnlyReleaseTracks = []string{"fusion-preview"}
+
+// AliasOnlyReleaseTrackValidator rejects those spellings where DbtVersionValidator does not run.
+func AliasOnlyReleaseTrackValidator() validator.String {
+	return stringvalidator.NoneOf(aliasOnlyReleaseTracks...)
+}
 
 // Mirrors dbt-cloud's RELEASE_TRACK_ALIASES, plus versionless, which the API
 // saves as latest.
