@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -65,6 +66,14 @@ var dbtReleaseTracks = []string{
 	"fusion-fallback",
 }
 
+// Release tracks that config spells only by their alias, so they are left out of the validator.
+var aliasOnlyReleaseTracks = []string{"fusion-preview"}
+
+// AliasOnlyReleaseTrackValidator rejects those spellings where DbtVersionValidator does not run.
+func AliasOnlyReleaseTrackValidator() validator.String {
+	return stringvalidator.NoneOf(aliasOnlyReleaseTracks...)
+}
+
 // Mirrors dbt-cloud's RELEASE_TRACK_ALIASES, plus versionless, which the API
 // saves as latest.
 var dbtVersionAliases = map[string]string{
@@ -83,7 +92,10 @@ var validDbtVersionPattern, validDbtVersionsDescription = dbtVersionRules()
 
 func dbtVersionRules() (*regexp.Regexp, string) {
 	aliases := slices.Sorted(maps.Keys(dbtVersionAliases))
-	names := append(slices.Clone(dbtReleaseTracks), aliases...)
+	tracks := slices.DeleteFunc(slices.Clone(dbtReleaseTracks), func(track string) bool {
+		return slices.Contains(aliasOnlyReleaseTracks, track)
+	})
+	names := append(slices.Clone(tracks), aliases...)
 	quoted := make([]string, len(names))
 	for i, name := range names {
 		quoted[i] = regexp.QuoteMeta(name)
@@ -91,7 +103,7 @@ func dbtVersionRules() (*regexp.Regexp, string) {
 	pattern := regexp.MustCompile(`^(` + strings.Join(quoted, "|") + `|[0-9]+\.[0-9]+\.0-(latest|pre))$`)
 
 	description := "`major.minor.0-latest`, `major.minor.0-pre`, `" +
-		strings.Join(dbtReleaseTracks, "`, `") + "`, or the equivalent `" +
+		strings.Join(tracks, "`, `") + "`, or the equivalent `" +
 		strings.Join(aliases, "`, `") + "`"
 	return pattern, description
 }
