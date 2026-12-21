@@ -66,6 +66,7 @@ func TestDelete_404IsTreatedAsSuccess(t *testing.T) {
 		ConnectionID:            types.Int64Null(),
 		EnableModelQueryHistory: types.BoolValue(false),
 		PrimaryProfileID:        types.Int64Null(),
+		ConnectionProfiles:      nullConnectionProfiles(),
 	}
 
 	state := tfsdk.State{Schema: schemaResp.Schema}
@@ -134,6 +135,7 @@ func TestRead_404IsTreatedAsSuccess(t *testing.T) {
 		ConnectionID:            types.Int64Null(),
 		EnableModelQueryHistory: types.BoolValue(false),
 		PrimaryProfileID:        types.Int64Null(),
+		ConnectionProfiles:      nullConnectionProfiles(),
 	}
 
 	state := tfsdk.State{Schema: schemaResp.Schema}
@@ -190,6 +192,7 @@ func versionTestModel(dbtVersion string) *EnvironmentResourceModel {
 		ConnectionID:            types.Int64Null(),
 		EnableModelQueryHistory: types.BoolValue(false),
 		PrimaryProfileID:        types.Int64Null(),
+		ConnectionProfiles:      nullConnectionProfiles(),
 	}
 }
 

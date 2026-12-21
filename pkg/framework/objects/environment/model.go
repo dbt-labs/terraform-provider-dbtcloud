@@ -19,6 +19,13 @@ type EnvironmentDataSourceModel struct {
 	PrimaryProfileID        types.Int64  `tfsdk:"primary_profile_id"`
 }
 
+// SingleEnvironmentDataSourceModel is the model of the dbtcloud_environment data source,
+// which also reads the connection profiles bound to the environment.
+type SingleEnvironmentDataSourceModel struct {
+	EnvironmentDataSourceModel
+	ConnectionProfiles types.Set `tfsdk:"connection_profiles"`
+}
+
 type EnvironmentsDataSourceModel struct {
 	ProjectID    types.Int64                  `tfsdk:"project_id"`
 	Environments []EnvironmentDataSourceModel `tfsdk:"environments"`
@@ -41,4 +48,5 @@ type EnvironmentResourceModel struct {
 	EnableModelQueryHistory types.Bool   `tfsdk:"enable_model_query_history"`
 	EnableDbtState          types.Bool   `tfsdk:"enable_dbt_state"`
 	PrimaryProfileID        types.Int64  `tfsdk:"primary_profile_id"`
+	ConnectionProfiles      types.Set    `tfsdk:"connection_profiles"`
 }

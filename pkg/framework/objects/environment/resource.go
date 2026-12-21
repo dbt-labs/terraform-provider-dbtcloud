@@ -63,6 +63,26 @@ func (r *environmentResource) Read(
 
 	applyReadEnvironment(&state, environment, environmentID)
 
+	// The bindings are read only when the configuration manages them. The endpoint is not
+	// available to every account, and bindings that Terraform does not manage, like a
+	// primary profile it does not manage, stay out of the state.
+	if !state.ConnectionProfiles.IsNull() {
+		bound, err := r.client.GetEnvironmentProfileBindings(projectID, environmentID)
+		if err != nil {
+			resp.Diagnostics.AddError(
+				"Error getting the connection profiles of the environment",
+				describeBindingsError(projectID, environmentID, err),
+			)
+			return
+		}
+		connectionProfiles, diags := bindingsToSet(bound.Bindings)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		state.ConnectionProfiles = connectionProfiles
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
@@ -78,7 +98,19 @@ func (r *environmentResource) Create(
 		return
 	}
 
-	environment, err := r.client.CreateEnvironment(newCreateEnvironmentRequest(plan))
+	bindings, diags := bindingsFromSet(ctx, plan.ConnectionProfiles)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	request := newCreateEnvironmentRequest(plan)
+	if bindings != nil {
+		// Created with its primary profile, so that binding the profiles does not switch it.
+		request.PrimaryProfileID = defaultProfileID(bindings)
+	}
+
+	environment, err := r.client.CreateEnvironment(request)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error creating the environment",
@@ -94,7 +126,16 @@ func (r *environmentResource) Create(
 		return
 	}
 
-	applyCreatedEnvironment(&plan, environment, *environment.Environment_Id)
+	environmentID := *environment.Environment_Id
+	applyCreatedEnvironment(&plan, environment, environmentID)
+
+	if bindings != nil {
+		projectID := int(plan.ProjectID.ValueInt64())
+		plan.ConnectionProfiles, diags = r.bindProfiles(projectID, environmentID, bindings)
+		resp.Diagnostics.Append(diags...)
+		// The environment exists even if its profiles could not be bound: it is stored
+		// without them, so that Terraform tracks it and the next apply can replace it.
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -137,7 +178,95 @@ func (r *environmentResource) Update(
 
 	applyAPIManagedIDs(&plan, updatedEnv, environmentID)
 
+	if !plan.ConnectionProfiles.Equal(state.ConnectionProfiles) {
+		resp.Diagnostics.Append(r.updateBoundProfiles(ctx, &plan, state, updatedEnv)...)
+	}
+
+	// Stored even after an error above: the environment itself was updated.
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+// updateBoundProfiles replaces the profiles bound to an environment that was just updated,
+// and stores the result in plan. On failure plan keeps the bindings of the state.
+func (r *environmentResource) updateBoundProfiles(
+	ctx context.Context,
+	plan *EnvironmentResourceModel,
+	state EnvironmentResourceModel,
+	updatedEnv *dbt_cloud.Environment,
+) diag.Diagnostics {
+	projectID := int(state.ProjectID.ValueInt64())
+	environmentID := int(state.EnvironmentID.ValueInt64())
+	removed := plan.ConnectionProfiles.IsNull()
+	planned := plan.ConnectionProfiles
+	plan.ConnectionProfiles = state.ConnectionProfiles
+
+	bindings, diags := bindingsFromSet(ctx, planned)
+	if diags.HasError() {
+		return diags
+	}
+	if removed {
+		// connection_profiles was removed from the configuration: the additional profile
+		// is unbound. The API requires a default profile, so the primary profile that
+		// the environment has now is kept, be it the one of primary_profile_id.
+		if updatedEnv.PrimaryProfileID == nil {
+			plan.ConnectionProfiles = nullConnectionProfiles()
+			return diags
+		}
+		bindings = []dbt_cloud.ProfileBinding{{
+			ConnectionProfileID: *updatedEnv.PrimaryProfileID,
+			Tag:                 dbt_cloud.ProfileBindingTagDefault,
+		}}
+	}
+
+	connectionProfiles, bindDiags := r.bindProfiles(projectID, environmentID, bindings)
+	diags.Append(bindDiags...)
+	if bindDiags.HasError() {
+		return diags
+	}
+	if removed {
+		plan.ConnectionProfiles = nullConnectionProfiles()
+	} else {
+		plan.ConnectionProfiles = connectionProfiles
+	}
+
+	// A new default profile changes the connection, the credential and the extended
+	// attributes of the environment.
+	refreshed, err := r.client.GetEnvironment(projectID, environmentID)
+	if err != nil {
+		diags.AddError(
+			"Error getting the environment",
+			describeError(projectID, environmentID, err),
+		)
+		return diags
+	}
+	applyAPIManagedIDs(plan, refreshed, environmentID)
+	return diags
+}
+
+// bindProfiles replaces the profiles bound to an environment and returns them as the API
+// stored them, for connection_profiles. The warnings of the API are returned as warnings.
+// On failure it returns null and an error.
+func (r *environmentResource) bindProfiles(
+	projectID int,
+	environmentID int,
+	bindings []dbt_cloud.ProfileBinding,
+) (types.Set, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	bound, err := r.client.UpdateEnvironmentProfileBindings(projectID, environmentID, bindings)
+	if err != nil {
+		diags.AddAttributeError(
+			path.Root("connection_profiles"),
+			"Error binding the connection profiles to the environment",
+			describeBindingsError(projectID, environmentID, err),
+		)
+		return nullConnectionProfiles(), diags
+	}
+	diags.Append(profileRunWarningDiagnostics(bound.Warnings)...)
+
+	connectionProfiles, setDiags := bindingsToSet(bound.Bindings)
+	diags.Append(setDiags...)
+	return connectionProfiles, diags
 }
 
 func (r *environmentResource) Delete(

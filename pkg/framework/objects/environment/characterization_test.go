@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/dbt_cloud"
@@ -122,6 +123,7 @@ func storedModel(changes ...func(*EnvironmentResourceModel)) EnvironmentResource
 		EnableModelQueryHistory: types.BoolValue(false),
 		EnableDbtState:          types.BoolValue(false),
 		PrimaryProfileID:        types.Int64Null(),
+		ConnectionProfiles:      nullConnectionProfiles(),
 	}
 	for _, change := range changes {
 		change(&model)
@@ -949,6 +951,16 @@ func fullAPIEnvironment() map[string]any {
 	})
 }
 
+func singleDataSourceConfig() *SingleEnvironmentDataSourceModel {
+	return &SingleEnvironmentDataSourceModel{
+		EnvironmentDataSourceModel: EnvironmentDataSourceModel{
+			EnvironmentID: types.Int64Value(456),
+			ProjectID:     types.Int64Value(123),
+		},
+		ConnectionProfiles: nullConnectionProfiles(),
+	}
+}
+
 func TestDataSourceRead_Characterization(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -1001,6 +1013,10 @@ func TestDataSourceRead_Characterization(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			client, calls := newFakeAPI(t, func(call apiCall) (int, any) {
+				if strings.HasSuffix(call.Path, "/profile-bindings/") {
+					// multi-adapter support is not enabled
+					return 404, map[string]any{"status": map[string]any{"code": 404, "user_message": "Not found"}}
+				}
 				return 200, okEnvelope(tc.api)
 			})
 			d := &environmentDataSource{client: client}
@@ -1008,10 +1024,7 @@ func TestDataSourceRead_Characterization(t *testing.T) {
 			d.Schema(context.Background(), datasource.SchemaRequest{}, &schemaResp)
 
 			config := tfsdk.State{Schema: schemaResp.Schema}
-			if diags := config.Set(context.Background(), &EnvironmentDataSourceModel{
-				EnvironmentID: types.Int64Value(456),
-				ProjectID:     types.Int64Value(123),
-			}); diags.HasError() {
+			if diags := config.Set(context.Background(), singleDataSourceConfig()); diags.HasError() {
 				t.Fatalf("failed to build config fixture: %v", diags)
 			}
 
@@ -1023,14 +1036,17 @@ func TestDataSourceRead_Characterization(t *testing.T) {
 				t.Fatalf("Read failed: %v", resp.Diagnostics)
 			}
 
-			if len(*calls) != 1 || (*calls)[0].Path != "/v3/accounts/1/projects/123/environments/456/" {
+			if len(*calls) == 0 || (*calls)[0].Path != "/v3/accounts/1/projects/123/environments/456/" {
 				t.Errorf("unexpected API calls: %+v", *calls)
 			}
-			var got EnvironmentDataSourceModel
+			var got SingleEnvironmentDataSourceModel
 			if diags := resp.State.Get(context.Background(), &got); diags.HasError() {
 				t.Fatalf("failed to read state: %v", diags)
 			}
-			assertSameModel(t, got, tc.want)
+			assertSameModel(t, got.EnvironmentDataSourceModel, tc.want)
+			if !got.ConnectionProfiles.IsNull() {
+				t.Errorf("connection_profiles = %s, want null", got.ConnectionProfiles)
+			}
 		})
 	}
 }
@@ -1044,10 +1060,7 @@ func TestDataSourceRead_Characterization_APIError(t *testing.T) {
 	d.Schema(context.Background(), datasource.SchemaRequest{}, &schemaResp)
 
 	config := tfsdk.State{Schema: schemaResp.Schema}
-	if diags := config.Set(context.Background(), &EnvironmentDataSourceModel{
-		EnvironmentID: types.Int64Value(456),
-		ProjectID:     types.Int64Value(123),
-	}); diags.HasError() {
+	if diags := config.Set(context.Background(), singleDataSourceConfig()); diags.HasError() {
 		t.Fatalf("failed to build config fixture: %v", diags)
 	}
 

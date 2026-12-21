@@ -34,7 +34,7 @@ func (d *environmentDataSource) Read(
 	req datasource.ReadRequest,
 	resp *datasource.ReadResponse,
 ) {
-	var config EnvironmentDataSourceModel
+	var config SingleEnvironmentDataSourceModel
 
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
@@ -53,9 +53,36 @@ func (d *environmentDataSource) Read(
 		return
 	}
 
-	state := environmentToDataSourceModel(*environment)
+	state := SingleEnvironmentDataSourceModel{
+		EnvironmentDataSourceModel: environmentToDataSourceModel(*environment),
+		ConnectionProfiles:         nullConnectionProfiles(),
+	}
 	state.EnvironmentID = config.EnvironmentID
 	state.ProjectID = config.ProjectID
+
+	// Only deployment environments have profile bindings. The endpoint answers 404 when
+	// multi-adapter support is not enabled for the account: the attribute is then null.
+	if environment.Type == "deployment" {
+		bound, err := d.client.GetEnvironmentProfileBindings(
+			int(config.ProjectID.ValueInt64()),
+			int(config.EnvironmentID.ValueInt64()),
+		)
+		switch {
+		case err == nil:
+			connectionProfiles, diags := bindingsToSet(bound.Bindings)
+			resp.Diagnostics.Append(diags...)
+			if resp.Diagnostics.HasError() {
+				return
+			}
+			state.ConnectionProfiles = connectionProfiles
+		case !dbt_cloud.IsEndpointNotFound(err):
+			resp.Diagnostics.AddError(
+				"Error getting the connection profiles of the environment",
+				fmt.Sprintf("Environment %s of project %s: %s", config.EnvironmentID, config.ProjectID, err.Error()),
+			)
+			return
+		}
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
