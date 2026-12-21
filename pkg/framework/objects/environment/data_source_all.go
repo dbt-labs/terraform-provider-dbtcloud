@@ -4,9 +4,7 @@ import (
 	"context"
 
 	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/dbt_cloud"
-	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/helper"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
-	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 var (
@@ -38,16 +36,14 @@ func (d *environmentsDataSources) Read(
 	var config EnvironmentsDataSourceModel
 
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
-
-	var projectID int
-	if config.ProjectID.IsNull() {
-		projectID = 0
-	} else {
-		projectID = int(config.ProjectID.ValueInt64())
+	if resp.Diagnostics.HasError() {
+		return
 	}
 
-	environments, err := d.client.GetAllEnvironments(projectID)
+	// 0 asks the API for the environments of every project
+	projectID := int(config.ProjectID.ValueInt64())
 
+	environments, err := d.client.GetAllEnvironments(projectID)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Issue when retrieving environments",
@@ -57,52 +53,20 @@ func (d *environmentsDataSources) Read(
 	}
 
 	state := config
-
-	allEnvs := []EnvironmentDataSourceModel{}
+	state.Environments = make([]EnvironmentDataSourceModel, 0, len(environments))
 	for _, environment := range environments {
-		currentEnv := EnvironmentDataSourceModel{}
-
-		currentEnv.EnvironmentID = types.Int64PointerValue(
-			helper.IntPointerToInt64Pointer(environment.ID),
-		)
-		currentEnv.ProjectID = types.Int64Value(int64(environment.Project_Id))
-
-		currentEnv.CredentialsID = types.Int64PointerValue(
-			helper.IntPointerToInt64Pointer(environment.Credential_Id),
-		)
-		currentEnv.Name = types.StringValue(environment.Name)
-		currentEnv.DbtVersion = types.StringValue(environment.Dbt_Version)
-		currentEnv.Type = types.StringValue(environment.Type)
-		currentEnv.UseCustomBranch = types.BoolValue(environment.Use_Custom_Branch)
-		currentEnv.CustomBranch = types.StringPointerValue(environment.Custom_Branch)
-		currentEnv.DeploymentType = types.StringPointerValue(environment.DeploymentType)
-		currentEnv.ExtendedAttributesID = types.Int64PointerValue(
-			helper.IntPointerToInt64Pointer(environment.ExtendedAttributesID),
-		)
-		currentEnv.EnableModelQueryHistory = types.BoolValue(environment.EnableModelQueryHistory)
-		currentEnv.EnableDbtState = types.BoolPointerValue(environment.EnableDbtState)
-		currentEnv.PrimaryProfileID = types.Int64PointerValue(
-			helper.IntPointerToInt64Pointer(environment.PrimaryProfileID),
-		)
-		allEnvs = append(allEnvs, currentEnv)
+		state.Environments = append(state.Environments, environmentToDataSourceModel(environment))
 	}
-	state.Environments = allEnvs
 
-	diags := resp.State.Set(ctx, &state)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
 func (d *environmentsDataSources) Configure(
 	_ context.Context,
 	req datasource.ConfigureRequest,
-	_ *datasource.ConfigureResponse,
+	resp *datasource.ConfigureResponse,
 ) {
-	if req.ProviderData == nil {
-		return
-	}
-
-	d.client = req.ProviderData.(*dbt_cloud.Client)
+	client, diags := clientFromProviderData(req.ProviderData)
+	resp.Diagnostics.Append(diags...)
+	d.client = client
 }
