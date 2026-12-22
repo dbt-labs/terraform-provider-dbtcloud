@@ -53,6 +53,11 @@ func TestAccDbtCloudEnvironmentResourceConnectionProfiles(t *testing.T) {
   connection_profiles = [
     { profile_id = dbtcloud_profile.profile_b.profile_id, tag = "default" },
   ]`
+		// With connection_profiles removed the environment keeps its primary profile in dbt
+		// Cloud but no longer refers to it in the configuration. depends_on keeps the
+		// destroy order: the environment goes before the profile it still uses.
+		removed = `
+  depends_on = [dbtcloud_profile.profile_a, dbtcloud_profile.profile_b]`
 		dataSource = `
 data "dbtcloud_environment" "test_env" {
   project_id     = dbtcloud_project.test_project.id
@@ -120,7 +125,7 @@ data "dbtcloud_environment" "test_env" {
 			},
 			{
 				// connection_profiles removed: the additional profile is unbound, the primary one kept
-				Config:           config(""),
+				Config:           config(removed),
 				ConfigPlanChecks: expectEnvironmentAction(plancheck.ResourceActionUpdate),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckNoResourceAttr(envTestResource, "connection_profiles.#"),
@@ -129,7 +134,7 @@ data "dbtcloud_environment" "test_env" {
 			},
 			{
 				// only the primary profile is left in dbt Cloud
-				Config: config("") + dataSource,
+				Config: config(removed) + dataSource,
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("data.dbtcloud_environment.test_env", "connection_profiles.#", "1"),
 					resource.TestCheckResourceAttrPair("data.dbtcloud_environment.test_env", "primary_profile_id", "dbtcloud_profile.profile_a", "profile_id"),
