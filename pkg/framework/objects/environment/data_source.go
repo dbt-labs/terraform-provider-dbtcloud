@@ -6,6 +6,7 @@ import (
 
 	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/dbt_cloud"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 var (
@@ -60,27 +61,28 @@ func (d *environmentDataSource) Read(
 	state.EnvironmentID = config.EnvironmentID
 	state.ProjectID = config.ProjectID
 
-	// Only deployment environments have profile bindings. The endpoint answers 404 when
-	// multi-adapter support is not enabled for the account: the attribute is then null.
+	// Only deployment environments have profile bindings. The attribute is null when they
+	// cannot be read, whatever the reason: the endpoint is not available when multi-adapter
+	// support is not enabled for the account, and an environment that could be read before
+	// connection_profiles existed must still be read.
 	if environment.Type == "deployment" {
 		bound, err := d.client.GetEnvironmentProfileBindings(
 			int(config.ProjectID.ValueInt64()),
 			int(config.EnvironmentID.ValueInt64()),
 		)
-		switch {
-		case err == nil:
+		if err != nil {
+			tflog.Warn(ctx, "Could not read the connection profiles of the environment, connection_profiles is null", map[string]any{
+				"project_id":     config.ProjectID.ValueInt64(),
+				"environment_id": config.EnvironmentID.ValueInt64(),
+				"error":          err.Error(),
+			})
+		} else {
 			connectionProfiles, diags := bindingsToSet(bound.Bindings)
 			resp.Diagnostics.Append(diags...)
 			if resp.Diagnostics.HasError() {
 				return
 			}
 			state.ConnectionProfiles = connectionProfiles
-		case !dbt_cloud.IsEndpointNotFound(err):
-			resp.Diagnostics.AddError(
-				"Error getting the connection profiles of the environment",
-				fmt.Sprintf("Environment %s of project %s: %s", config.EnvironmentID, config.ProjectID, err.Error()),
-			)
-			return
 		}
 	}
 

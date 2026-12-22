@@ -90,7 +90,7 @@ func (r *environmentDataSource) Schema(
 			"connection_profiles": schema.SetNestedAttribute{
 				Computed: true,
 				Description: "The connection profiles bound to this environment. " +
-					"Null for environments that are not deployment environments and when multi-adapter support is not enabled for the dbt account.",
+					"Null for environments that are not deployment environments, and when the profiles cannot be read, for example because multi-adapter support is not enabled for the dbt account.",
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"profile_id": schema.Int64Attribute{

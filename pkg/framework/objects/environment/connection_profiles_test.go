@@ -2,6 +2,7 @@ package environment
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -743,36 +744,25 @@ func TestDataSourceRead_ConnectionProfiles(t *testing.T) {
 		}
 	})
 
-	t.Run("multi-adapter support not enabled: null, not an error", func(t *testing.T) {
-		client, _ := newFakeAPI(t, func(call apiCall) (int, any) {
-			if isBindingsCall(call) {
-				return 404, map[string]any{"status": map[string]any{"code": 404, "user_message": "Not found"}}
+	// 404 is what the endpoint answers when multi-adapter support is not enabled.
+	for _, status := range []int{404, 403, 500} {
+		t.Run(fmt.Sprintf("bindings cannot be read (%d): null, not an error", status), func(t *testing.T) {
+			client, _ := newFakeAPI(t, func(call apiCall) (int, any) {
+				if isBindingsCall(call) {
+					return status, map[string]any{"status": map[string]any{"code": status, "user_message": "Not found"}}
+				}
+				return 200, okEnvelope(apiEnvironment(nil))
+			})
+
+			got, diags := readSingleDataSource(t, client)
+			if len(diags) != 0 {
+				t.Fatalf("Read reported %v, want nothing", diags)
 			}
-			return 200, okEnvelope(apiEnvironment(nil))
-		})
-
-		got, diags := readSingleDataSource(t, client)
-		if len(diags) != 0 {
-			t.Fatalf("Read reported %v, want nothing", diags)
-		}
-		if !got.ConnectionProfiles.IsNull() {
-			t.Errorf("connection_profiles = %s, want null", got.ConnectionProfiles)
-		}
-	})
-
-	t.Run("any other failure is an error", func(t *testing.T) {
-		client, _ := newFakeAPI(t, func(call apiCall) (int, any) {
-			if isBindingsCall(call) {
-				return 500, map[string]any{"status": map[string]any{"code": 500}}
+			if !got.ConnectionProfiles.IsNull() {
+				t.Errorf("connection_profiles = %s, want null", got.ConnectionProfiles)
 			}
-			return 200, okEnvelope(apiEnvironment(nil))
 		})
-
-		_, diags := readSingleDataSource(t, client)
-		if !diags.HasError() {
-			t.Fatalf("Read succeeded although the bindings could not be read")
-		}
-	})
+	}
 }
 
 func TestSchemas_AreValid(t *testing.T) {
