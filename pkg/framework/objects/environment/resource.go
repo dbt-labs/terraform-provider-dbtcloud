@@ -68,19 +68,25 @@ func (r *environmentResource) Read(
 	// primary profile it does not manage, stay out of the state.
 	if !state.ConnectionProfiles.IsNull() {
 		bound, err := r.client.GetEnvironmentProfileBindings(projectID, environmentID)
-		if err != nil {
+		switch {
+		case dbt_cloud.IsEndpointNotFound(err):
+			// Multi-adapter support is no longer enabled for the account: the bindings
+			// cannot be read, and the state keeps them. The environment can still be
+			// planned and updated, and the bindings are read again once the endpoint is back.
+		case err != nil:
 			resp.Diagnostics.AddError(
 				"Error getting the connection profiles of the environment",
 				describeBindingsError(projectID, environmentID, err),
 			)
 			return
+		default:
+			connectionProfiles, diags := bindingsToSet(bound.Bindings)
+			resp.Diagnostics.Append(diags...)
+			if resp.Diagnostics.HasError() {
+				return
+			}
+			state.ConnectionProfiles = connectionProfiles
 		}
-		connectionProfiles, diags := bindingsToSet(bound.Bindings)
-		resp.Diagnostics.Append(diags...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		state.ConnectionProfiles = connectionProfiles
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
@@ -131,7 +137,7 @@ func (r *environmentResource) Create(
 
 	if bindings != nil {
 		projectID := int(plan.ProjectID.ValueInt64())
-		plan.ConnectionProfiles, diags = r.bindProfiles(projectID, environmentID, bindings)
+		plan.ConnectionProfiles, _, diags = r.bindProfiles(projectID, environmentID, bindings)
 		resp.Diagnostics.Append(diags...)
 		// The environment exists even if its profiles could not be bound: it is stored
 		// without them, so that Terraform tracks it and the next apply can replace it.
@@ -218,7 +224,13 @@ func (r *environmentResource) updateBoundProfiles(
 		}}
 	}
 
-	connectionProfiles, bindDiags := r.bindProfiles(projectID, environmentID, bindings)
+	connectionProfiles, notFound, bindDiags := r.bindProfiles(projectID, environmentID, bindings)
+	if removed && notFound {
+		// Multi-adapter support is no longer enabled for the account: there is nothing
+		// to unbind, and connection_profiles can leave the configuration.
+		plan.ConnectionProfiles = nullConnectionProfiles()
+		return diags
+	}
 	diags.Append(bindDiags...)
 	if bindDiags.HasError() {
 		return diags
@@ -245,14 +257,13 @@ func (r *environmentResource) updateBoundProfiles(
 
 // bindProfiles replaces the profiles bound to an environment and returns them as the API
 // stored them, for connection_profiles. The warnings of the API are returned as warnings.
-// On failure it returns null and an error.
+// On failure it returns null and an error; notFound tells that the endpoint answered 404,
+// as it does when multi-adapter support is not enabled for the account.
 func (r *environmentResource) bindProfiles(
 	projectID int,
 	environmentID int,
 	bindings []dbt_cloud.ProfileBinding,
-) (types.Set, diag.Diagnostics) {
-	var diags diag.Diagnostics
-
+) (connectionProfiles types.Set, notFound bool, diags diag.Diagnostics) {
 	bound, err := r.client.UpdateEnvironmentProfileBindings(projectID, environmentID, bindings)
 	if err != nil {
 		diags.AddAttributeError(
@@ -260,13 +271,13 @@ func (r *environmentResource) bindProfiles(
 			"Error binding the connection profiles to the environment",
 			describeBindingsError(projectID, environmentID, err),
 		)
-		return nullConnectionProfiles(), diags
+		return nullConnectionProfiles(), dbt_cloud.IsEndpointNotFound(err), diags
 	}
 	diags.Append(profileRunWarningDiagnostics(bound.Warnings)...)
 
 	connectionProfiles, setDiags := bindingsToSet(bound.Bindings)
 	diags.Append(setDiags...)
-	return connectionProfiles, diags
+	return connectionProfiles, false, diags
 }
 
 func (r *environmentResource) Delete(

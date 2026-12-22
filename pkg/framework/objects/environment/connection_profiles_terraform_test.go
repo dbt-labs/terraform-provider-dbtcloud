@@ -608,6 +608,56 @@ func TestConnectionProfiles_MultiAdapterNotEnabled(t *testing.T) {
 		})
 	})
 
+	t.Run("turned off after the profiles were bound: the environment is still managed", func(t *testing.T) {
+		api := newFakeDbtCloud(t, true)
+		turnOff := func() {
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			api.multiAdapter = false
+		}
+
+		resource.UnitTest(t, resource.TestCase{
+			ProtoV6ProviderFactories: acctest_helper.TestAccProtoV6ProviderFactories,
+			Steps: []resource.TestStep{
+				{
+					Config: api.config(profilesAThenB),
+					Check:  api.checkBound(55, 56),
+				},
+				{
+					// the same configuration: nothing to do, and no error
+					PreConfig: turnOff,
+					Config:    api.config(profilesAThenB),
+					ConfigPlanChecks: resource.ConfigPlanChecks{
+						PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+					},
+				},
+				{
+					// a change to the environment itself is applied
+					Config:           api.config(profilesAThenB + "\n  deployment_type = \"production\""),
+					ConfigPlanChecks: expectAction(plancheck.ResourceActionUpdate),
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckResourceAttr(envResourceName, "deployment_type", "production"),
+						resource.TestCheckResourceAttr(envResourceName, "connection_profiles.#", "2"),
+					),
+				},
+				{
+					// other profiles cannot be bound
+					Config:      api.config(profilesBThenA + "\n  deployment_type = \"production\""),
+					ExpectError: regexp.MustCompile(`(?s)Error binding the connection profiles.*multi-adapter\s+support`),
+				},
+				{
+					// connection_profiles can be removed
+					Config:           api.config(`  deployment_type = "production"`),
+					ConfigPlanChecks: expectAction(plancheck.ResourceActionUpdate),
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckNoResourceAttr(envResourceName, "connection_profiles.#"),
+						resource.TestCheckResourceAttr(envResourceName, "connection_id", fmt.Sprint(api.profiles[55].ConnectionID)),
+					),
+				},
+			},
+		})
+	})
+
 	t.Run("connection_profiles fails with an explanation", func(t *testing.T) {
 		api := newFakeDbtCloud(t, false)
 

@@ -658,10 +658,36 @@ func TestRead_ConnectionProfiles(t *testing.T) {
 	}
 }
 
+// Multi-adapter support was turned off for the account after the profiles were bound.
+func TestRead_BindingsEndpointNotFoundIsIgnored(t *testing.T) {
+	client, calls := newFakeAPI(t, func(call apiCall) (int, any) {
+		if isBindingsCall(call) {
+			return 404, map[string]any{"status": map[string]any{"code": 404, "user_message": "Not found"}}
+		}
+		return 200, okEnvelope(apiEnvironment(map[string]any{"name": "renamed"}))
+	})
+	r, schemaResp := resourceUnderTest(t, client)
+
+	bindings := connectionProfilesOf(t, defaultBinding(55), additionalBinding(56))
+	state := stateOf(t, schemaResp, storedModel(func(m *EnvironmentResourceModel) { m.ConnectionProfiles = bindings }))
+	resp := &resource.ReadResponse{State: state}
+	r.Read(context.Background(), resource.ReadRequest{State: state}, resp)
+
+	if len(resp.Diagnostics) != 0 {
+		t.Fatalf("Read reported %v, want nothing", resp.Diagnostics)
+	}
+	assertCallSequence(t, *calls, "GET "+environmentPath, "GET "+bindingsPath)
+	// The environment is refreshed, and the bindings that could not be read are kept.
+	assertSameModel(t, modelIn(t, resp.State), storedModel(func(m *EnvironmentResourceModel) {
+		m.Name = types.StringValue("renamed")
+		m.ConnectionProfiles = bindings
+	}))
+}
+
 func TestRead_BindingsErrorKeepsState(t *testing.T) {
 	client, _ := newFakeAPI(t, func(call apiCall) (int, any) {
 		if isBindingsCall(call) {
-			return 404, map[string]any{"status": map[string]any{"code": 404, "user_message": "Not found"}}
+			return 403, map[string]any{"status": map[string]any{"code": 403, "user_message": "Forbidden"}}
 		}
 		return 200, okEnvelope(apiEnvironment(map[string]any{"name": "renamed"}))
 	})
@@ -675,11 +701,41 @@ func TestRead_BindingsErrorKeepsState(t *testing.T) {
 	r.Read(context.Background(), resource.ReadRequest{State: state}, resp)
 
 	errs := resp.Diagnostics.Errors()
-	if len(errs) != 1 || !strings.Contains(errs[0].Detail(), "multi-adapter support") {
-		t.Fatalf("errors = %v, want one that mentions multi-adapter support", resp.Diagnostics)
+	if len(errs) != 1 || !strings.Contains(errs[0].Summary(), "Error getting the connection profiles") {
+		t.Fatalf("errors = %v, want the one of the bindings endpoint", resp.Diagnostics)
 	}
 	// The environment is not removed from the state: only its bindings could not be read.
 	assertSameModel(t, modelIn(t, resp.State), model)
+}
+
+// Multi-adapter support was turned off for the account after the profiles were bound:
+// connection_profiles can still be removed from the configuration.
+func TestUpdate_RemovingConnectionProfilesIgnoresEndpointNotFound(t *testing.T) {
+	client, calls := newFakeAPI(t, func(call apiCall) (int, any) {
+		if isBindingsCall(call) {
+			return 404, map[string]any{"status": map[string]any{"code": 404, "user_message": "Not found"}}
+		}
+		return 200, okEnvelope(apiEnvironment(map[string]any{"connection_id": 11, "primary_profile_id": 55}))
+	})
+	r, schemaResp := resourceUnderTest(t, client)
+
+	state := stateOf(t, schemaResp, storedModel(func(m *EnvironmentResourceModel) {
+		m.ConnectionID = types.Int64Value(11)
+		m.ConnectionProfiles = connectionProfilesOf(t, defaultBinding(55), additionalBinding(56))
+	}))
+	plan := planOf(t, schemaResp, storedModel(func(m *EnvironmentResourceModel) {
+		m.ConnectionID = types.Int64Value(11)
+	}))
+	resp := &resource.UpdateResponse{State: state}
+	r.Update(context.Background(), resource.UpdateRequest{State: state, Plan: plan}, resp)
+
+	if len(resp.Diagnostics) != 0 {
+		t.Fatalf("Update reported %v, want nothing", resp.Diagnostics)
+	}
+	assertCallSequence(t, *calls, "GET "+environmentPath, "POST "+environmentPath, "PUT "+bindingsPath)
+	assertSameModel(t, modelIn(t, resp.State), storedModel(func(m *EnvironmentResourceModel) {
+		m.ConnectionID = types.Int64Value(11)
+	}))
 }
 
 func readSingleDataSource(t *testing.T, client *dbt_cloud.Client) (SingleEnvironmentDataSourceModel, diag.Diagnostics) {
