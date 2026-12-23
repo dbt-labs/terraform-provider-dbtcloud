@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 var (
@@ -63,10 +64,25 @@ func (r *environmentResource) Read(
 
 	applyReadEnvironment(&state, environment, environmentID)
 
+	imported, diags := req.Private.GetKey(ctx, importedPrivateStateKey)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if imported != nil {
+		// Only the first read after an import is one.
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, importedPrivateStateKey, nil)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	// The bindings are read only when the configuration manages them. The endpoint is not
 	// available to every account, and bindings that Terraform does not manage, like a
 	// primary profile it does not manage, stay out of the state.
-	if !state.ConnectionProfiles.IsNull() {
+	if imported != nil && state.ConnectionProfiles.IsNull() {
+		state.ConnectionProfiles = r.importedConnectionProfiles(ctx, projectID, environmentID, environment)
+	} else if !state.ConnectionProfiles.IsNull() {
 		bound, err := r.client.GetEnvironmentProfileBindings(projectID, environmentID)
 		switch {
 		case dbt_cloud.IsEndpointNotFound(err):
@@ -90,6 +106,62 @@ func (r *environmentResource) Read(
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// importedPrivateStateKey marks, in the private state, an environment that was just
+// imported and not read yet.
+const importedPrivateStateKey = "imported"
+
+// importedConnectionProfiles returns connection_profiles for an environment that is being
+// imported. Read cannot see the configuration, so it cannot tell whether connection_profiles
+// is set there. An additional profile can only be bound through connection_profiles, so
+// the bindings are stored when there is one. When the environment has only its primary
+// profile, connection_profiles stays null, as for an environment that does not use it: a
+// configuration that binds only a default profile then plans an update after the import.
+//
+// Importing an environment never failed on the bindings before connection_profiles
+// existed, so it does not fail on them now: when they cannot be read, connection_profiles
+// is null and the error is written to the provider log.
+func (r *environmentResource) importedConnectionProfiles(
+	ctx context.Context,
+	projectID int,
+	environmentID int,
+	environment *dbt_cloud.Environment,
+) types.Set {
+	// Only deployment environments have profile bindings.
+	if environment.Type != "deployment" {
+		return nullConnectionProfiles()
+	}
+
+	bound, err := r.client.GetEnvironmentProfileBindings(projectID, environmentID)
+	if err != nil {
+		tflog.Warn(ctx, "Could not read the connection profiles of the imported environment, connection_profiles is null", map[string]any{
+			"project_id":     projectID,
+			"environment_id": environmentID,
+			"error":          err.Error(),
+		})
+		return nullConnectionProfiles()
+	}
+
+	additional := false
+	for _, binding := range bound.Bindings {
+		if !binding.IsDefault() {
+			additional = true
+		}
+	}
+	if !additional {
+		return nullConnectionProfiles()
+	}
+
+	connectionProfiles, diags := bindingsToSet(bound.Bindings)
+	if diags.HasError() {
+		tflog.Warn(ctx, "Could not store the connection profiles of the imported environment, connection_profiles is null", map[string]any{
+			"project_id":     projectID,
+			"environment_id": environmentID,
+		})
+		return nullConnectionProfiles()
+	}
+	return connectionProfiles
 }
 
 func (r *environmentResource) Create(
@@ -342,6 +414,13 @@ func (r *environmentResource) ImportState(
 
 	// Set connection_id to null so it is refreshed from the API on the next plan/apply
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("connection_id"), types.Int64Null())...)
+
+	// Tells the read that follows that the environment is being imported (see
+	// importedConnectionProfiles). Terraform always provides the private state; only a
+	// test that calls ImportState directly leaves it nil.
+	if resp.Private != nil {
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, importedPrivateStateKey, []byte("true"))...)
+	}
 }
 
 func (r *environmentResource) Configure(

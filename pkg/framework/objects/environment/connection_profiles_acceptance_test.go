@@ -93,10 +93,10 @@ data "dbtcloud_environment" "test_env" {
 				),
 			},
 			{
-				ResourceName:            envTestResource,
-				ImportState:             true,
-				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"connection_profiles"},
+				// an additional profile is bound, so the import reads connection_profiles too
+				ResourceName:      envTestResource,
+				ImportState:       true,
+				ImportStateVerify: true,
 			},
 			{
 				// the profiles swap roles: in place, and the connection follows the default profile

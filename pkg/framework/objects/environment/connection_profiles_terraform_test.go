@@ -563,7 +563,7 @@ func TestConnectionProfiles_WarningsDoNotFailTheApply(t *testing.T) {
 
 // Accounts without multi-adapter support get 404 from the bindings endpoint.
 func TestConnectionProfiles_MultiAdapterNotEnabled(t *testing.T) {
-	t.Run("an environment without connection_profiles never calls the endpoint", func(t *testing.T) {
+	t.Run("an environment without connection_profiles calls the endpoint only on import", func(t *testing.T) {
 		api := newFakeDbtCloud(t, false)
 
 		resource.UnitTest(t, resource.TestCase{
@@ -600,9 +600,16 @@ func TestConnectionProfiles_MultiAdapterNotEnabled(t *testing.T) {
 					ImportStateVerifyIgnore: []string{"primary_profile_id"},
 				},
 				{
-					// one more refresh and plan after the import
+					// one more refresh and plan after the import: the only call to the
+					// endpoint is the one of the import, which looks for an additional profile
 					Config: api.config(`  primary_profile_id = terraform_data.profile_a.output`),
-					Check:  api.checkBindingsNeverCalled(),
+					Check: func(*terraform.State) error {
+						want := []string{"GET " + fakeBindingsPath}
+						if calls := api.bindingsCalls(); !reflect.DeepEqual(calls, want) {
+							return fmt.Errorf("calls to the profile bindings endpoint: %v, want %v", calls, want)
+						}
+						return nil
+					},
 				},
 			},
 		})
@@ -843,5 +850,61 @@ data "dbtcloud_environment" "test" {
 				},
 			},
 		})
+	})
+}
+
+// profilesAThenBLiteral binds profile 55 as the default and 56 as the additional profile,
+// with the ids written out. An import test plans in a new working directory where the
+// terraform_data resources do not exist yet, so the ids must not depend on them.
+const profilesAThenBLiteral = `
+  connection_profiles = [
+    { profile_id = 55, tag = "default" },
+    { profile_id = 56 },
+  ]`
+
+// Importing an environment whose profiles are bound gives the same state as creating it.
+func TestConnectionProfiles_ImportStateMatchesCreatedState(t *testing.T) {
+	api := newFakeDbtCloud(t, true)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest_helper.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: api.config(profilesAThenBLiteral),
+				Check: resource.ComposeTestCheckFunc(
+					api.checkBound(55, 56),
+					resource.TestCheckResourceAttr(envResourceName, "connection_profiles.#", "2"),
+				),
+			},
+			{
+				// no ImportStateVerifyIgnore: connection_profiles must be imported too
+				ResourceName:      envResourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+// Importing an environment with an import block and the configuration that created it
+// plans nothing besides the import.
+func TestConnectionProfiles_ImportBlockPlansNoChange(t *testing.T) {
+	api := newFakeDbtCloud(t, true)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest_helper.TestAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: api.config(profilesAThenBLiteral),
+				Check:  api.checkBound(55, 56),
+			},
+			{
+				// fails when the plan that imports the environment also updates it
+				Config:          api.config(profilesAThenBLiteral),
+				ResourceName:    envResourceName,
+				ImportState:     true,
+				ImportStateKind: resource.ImportBlockWithID,
+			},
+		},
 	})
 }
