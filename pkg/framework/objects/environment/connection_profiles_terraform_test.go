@@ -182,13 +182,51 @@ func (a *fakeDbtCloud) updateEnvironment(body map[string]any) (int, any, string)
 			return 404, nil, "The requested resource was not found. Please check that you have the proper permissions."
 		}
 		a.mirrorProfile(profileID)
+	} else if !set && currentProfileID != 0 {
+		// Without primary_profile_id the environment loses its primary profile, and the
+		// API makes a new one from the connection and the credentials of the environment,
+		// as it does on create. dbt Cloud was seen doing this.
+		a.makeImplicitProfile(body)
 	} else {
-		// A key that is left out clears the value; primary_profile_id is kept.
+		// A key that is left out clears the value.
 		a.environment["connection_id"] = body["connection_id"]
 		a.environment["credentials_id"] = body["credentials_id"]
 		a.environment["extended_attributes_id"] = body["extended_attributes_id"]
 	}
 	return 200, a.environment, ""
+}
+
+// makeImplicitProfile creates the profile the API makes for an environment that is
+// saved without one, and makes it the primary profile of the environment.
+func (a *fakeDbtCloud) makeImplicitProfile(body map[string]any) {
+	profileID := fakeImplicitProfileID
+	for {
+		if _, exists := a.profiles[profileID]; !exists {
+			break
+		}
+		profileID++
+	}
+	connectionID, _ := intOf(body["connection_id"])
+	credentialsID, _ := intOf(body["credentials_id"])
+	a.profiles[profileID] = fakeProfile{ConnectionID: connectionID, CredentialsID: credentialsID}
+	a.environment["primary_profile_id"] = profileID
+	a.environment["connection_id"] = body["connection_id"]
+	a.environment["credentials_id"] = body["credentials_id"]
+	a.environment["extended_attributes_id"] = body["extended_attributes_id"]
+}
+
+// checkNoProfileMade checks that the API did not make a profile of its own.
+func (a *fakeDbtCloud) checkNoProfileMade() resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for profileID := range a.profiles {
+			if profileID >= fakeImplicitProfileID {
+				return fmt.Errorf("the API made profile %d, which Terraform does not manage", profileID)
+			}
+		}
+		return nil
+	}
 }
 
 func (a *fakeDbtCloud) storeEnvironmentFields(body map[string]any) {
@@ -510,6 +548,7 @@ func TestConnectionProfiles_MigrationFromAndToPrimaryProfileID(t *testing.T) {
 				ConfigPlanChecks: expectAction(plancheck.ResourceActionUpdate),
 				Check: resource.ComposeTestCheckFunc(
 					api.checkBound(55, 56),
+					api.checkNoProfileMade(),
 					resource.TestCheckResourceAttr(envResourceName, "id", "1:100"),
 					checkProfileOf(profileA),
 				),
@@ -532,6 +571,7 @@ func TestConnectionProfiles_MigrationFromAndToPrimaryProfileID(t *testing.T) {
 				ConfigPlanChecks: expectAction(plancheck.ResourceActionUpdate),
 				Check: resource.ComposeTestCheckFunc(
 					api.checkBound(55, 56),
+					api.checkNoProfileMade(),
 					checkProfileOf(profileA),
 				),
 			},

@@ -442,8 +442,9 @@ func TestUpdate_ConnectionProfiles(t *testing.T) {
 			before: profile55, updated: profile55, refreshed: profile55,
 			bound:     []dbt_cloud.ProfileBinding{defaultBinding(55), additionalBinding(56)},
 			wantCalls: []string{"GET " + environmentPath, "POST " + environmentPath, "PUT " + bindingsPath, "GET " + environmentPath},
-			// removing primary_profile_id leaves the profile of the environment alone
-			wantUpdateBodyProfile: nil,
+			// the environment keeps its primary profile: saved without one, dbt Cloud would
+			// make it a new profile
+			wantUpdateBodyProfile: float64(55),
 			wantBindings: sentBindings(
 				map[string]any{"connection_profile_id": float64(55), "tag": "default"},
 				map[string]any{"connection_profile_id": float64(56)},

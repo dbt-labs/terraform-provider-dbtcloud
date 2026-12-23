@@ -243,7 +243,15 @@ func (r *environmentResource) Update(
 		return
 	}
 
+	currentPrimaryProfileID := envToUpdate.PrimaryProfileID
 	applyPlanToEnvironment(envToUpdate, plan, state)
+	if !plan.ConnectionProfiles.IsNull() {
+		// The environment keeps its primary profile until the bindings are set below, even
+		// when primary_profile_id leaves the configuration for connection_profiles. Saved
+		// without one, the environment would get a new profile from dbt Cloud that nothing
+		// manages.
+		envToUpdate.PrimaryProfileID = currentPrimaryProfileID
+	}
 
 	updatedEnv, err := r.client.UpdateEnvironment(projectID, environmentID, *envToUpdate)
 	if err != nil {
