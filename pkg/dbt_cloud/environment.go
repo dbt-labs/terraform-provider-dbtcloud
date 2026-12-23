@@ -1,10 +1,10 @@
 package dbt_cloud
 
 import (
+	"bytes"
 	"encoding/json"
-	"fmt"
+	"io"
 	"net/http"
-	"strings"
 )
 
 type EnvironmentResponse struct {
@@ -39,119 +39,121 @@ type Environment struct {
 	PrimaryProfileID             *int                 `json:"primary_profile_id,omitempty"`
 }
 
-func (c *Client) GetEnvironment(projectId int, environmentId int) (*Environment, error) {
-	req, err := http.NewRequest(
-		"GET",
-		fmt.Sprintf(
-			"%s/v3/accounts/%d/projects/%d/environments/%d/",
-			c.HostURL,
-			c.AccountID,
-			projectId,
-			environmentId,
-		),
-		nil,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	body, err := c.doRequestWithRetry(req)
-	if err != nil {
-		return nil, err
-	}
-
-	environmentResponse := EnvironmentResponse{}
-	err = json.Unmarshal(body, &environmentResponse)
-	if err != nil {
-		return nil, err
-	}
-
-	environmentResponse.Data.Environment_Id = &environmentId
-	return &environmentResponse.Data, nil
+// CreateEnvironmentRequest holds the values of a new environment. A zero CredentialID,
+// ExtendedAttributesID, ConnectionID or PrimaryProfileID, and an empty CustomBranch or
+// DeploymentType, mean that the value is not set and is left out of the request.
+type CreateEnvironmentRequest struct {
+	IsActive                bool
+	ProjectID               int
+	Name                    string
+	DbtVersion              string
+	Type                    string
+	UseCustomBranch         bool
+	CustomBranch            string
+	CredentialID            int
+	DeploymentType          string
+	ExtendedAttributesID    int
+	ConnectionID            int
+	EnableModelQueryHistory bool
+	PrimaryProfileID        int
+	EnableDbtState          *bool
 }
 
-func (c *Client) CreateEnvironment(
-	isActive bool,
-	projectId int,
-	name string,
-	dbtVersion string,
-	type_ string,
-	useCustomBranch bool,
-	customBranch string,
-	credentialId int,
-	deploymentType string,
-	extendedAttributesID int,
-	connectionID int,
-	enableModelQueryHistory bool,
-	primaryProfileID int,
-	enableDbtState *bool,
-) (*Environment, error) {
+func (r CreateEnvironmentRequest) toEnvironment(accountID int64) Environment {
 	state := STATE_ACTIVE
-	if !isActive {
+	if !r.IsActive {
 		state = STATE_DELETED
 	}
 
-	newEnvironment := Environment{
+	environment := Environment{
 		State:                   state,
-		Account_Id:              c.AccountID,
-		Project_Id:              projectId,
-		Name:                    name,
-		Dbt_Version:             dbtVersion,
-		Type:                    type_,
-		Use_Custom_Branch:       useCustomBranch,
-		EnableModelQueryHistory: enableModelQueryHistory,
-		EnableDbtState:          enableDbtState,
+		Account_Id:              accountID,
+		Project_Id:              r.ProjectID,
+		Name:                    r.Name,
+		Dbt_Version:             r.DbtVersion,
+		Type:                    r.Type,
+		Use_Custom_Branch:       r.UseCustomBranch,
+		EnableModelQueryHistory: r.EnableModelQueryHistory,
+		EnableDbtState:          r.EnableDbtState,
 	}
-	if credentialId != 0 {
-		newEnvironment.Credential_Id = &credentialId
+	if r.CredentialID != 0 {
+		environment.Credential_Id = &r.CredentialID
 	}
-	if customBranch != "" {
-		newEnvironment.Custom_Branch = &customBranch
+	if r.CustomBranch != "" {
+		environment.Custom_Branch = &r.CustomBranch
 	}
-	if deploymentType != "" {
-		newEnvironment.DeploymentType = &deploymentType
+	if r.DeploymentType != "" {
+		environment.DeploymentType = &r.DeploymentType
 	}
-	if extendedAttributesID != 0 {
-		newEnvironment.ExtendedAttributesID = &extendedAttributesID
+	if r.ExtendedAttributesID != 0 {
+		environment.ExtendedAttributesID = &r.ExtendedAttributesID
 	}
-	if connectionID != 0 {
-		newEnvironment.ConnectionID = &connectionID
+	if r.ConnectionID != 0 {
+		environment.ConnectionID = &r.ConnectionID
 	}
-	if primaryProfileID != 0 {
-		newEnvironment.PrimaryProfileID = &primaryProfileID
+	if r.PrimaryProfileID != 0 {
+		environment.PrimaryProfileID = &r.PrimaryProfileID
 	}
-	newEnvironmentData, err := json.Marshal(newEnvironment)
+	return environment
+}
+
+func (c *Client) environmentsURL(projectID int) string {
+	return c.BuildAccountV3URL("projects", projectID, "environments")
+}
+
+func (c *Client) environmentURL(projectID int, environmentID int) string {
+	return c.BuildAccountV3URL("projects", projectID, "environments", environmentID)
+}
+
+// sendEnvironmentRequest sends a request to an environment endpoint and decodes the
+// environment in the response. A nil payload sends no body.
+func (c *Client) sendEnvironmentRequest(method string, url string, payload *Environment) (*Environment, error) {
+	var body io.Reader
+	if payload != nil {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(data)
+	}
+
+	req, err := http.NewRequest(method, url, body)
 	if err != nil {
 		return nil, err
 	}
 
-	req, err := http.NewRequest(
-		"POST",
-		fmt.Sprintf(
-			"%s/v3/accounts/%d/projects/%d/environments/",
-			c.HostURL,
-			c.AccountID,
-			projectId,
-		),
-		strings.NewReader(string(newEnvironmentData)),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	body, err := c.doRequestWithRetry(req)
+	responseBody, err := c.doRequestWithRetry(req)
 	if err != nil {
 		return nil, err
 	}
 
 	environmentResponse := EnvironmentResponse{}
-	err = json.Unmarshal(body, &environmentResponse)
+	if err := json.Unmarshal(responseBody, &environmentResponse); err != nil {
+		return nil, err
+	}
+	return &environmentResponse.Data, nil
+}
+
+func (c *Client) GetEnvironment(projectId int, environmentId int) (*Environment, error) {
+	environment, err := c.sendEnvironmentRequest(http.MethodGet, c.environmentURL(projectId, environmentId), nil)
 	if err != nil {
 		return nil, err
 	}
 
-	environmentResponse.Data.Environment_Id = environmentResponse.Data.ID
-	return &environmentResponse.Data, nil
+	environment.Environment_Id = &environmentId
+	return environment, nil
+}
+
+func (c *Client) CreateEnvironment(request CreateEnvironmentRequest) (*Environment, error) {
+	newEnvironment := request.toEnvironment(c.AccountID)
+
+	environment, err := c.sendEnvironmentRequest(http.MethodPost, c.environmentsURL(request.ProjectID), &newEnvironment)
+	if err != nil {
+		return nil, err
+	}
+
+	environment.Environment_Id = environment.ID
+	return environment, nil
 }
 
 func (c *Client) UpdateEnvironment(
@@ -159,66 +161,24 @@ func (c *Client) UpdateEnvironment(
 	environmentId int,
 	environment Environment,
 ) (*Environment, error) {
-
 	// we don't send the environment details in the update request, just the credential_id
 	environment.Credentials = nil
 
-	environmentData, err := json.Marshal(environment)
+	updated, err := c.sendEnvironmentRequest(http.MethodPost, c.environmentURL(projectId, environmentId), &environment)
 	if err != nil {
 		return nil, err
 	}
 
-	var payload = strings.NewReader(string(environmentData))
-	req, err := http.NewRequest(
-		"POST",
-		fmt.Sprintf(
-			"%s/v3/accounts/%d/projects/%d/environments/%d/",
-			c.HostURL,
-			c.AccountID,
-			projectId,
-			environmentId,
-		),
-		payload,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	body, err := c.doRequestWithRetry(req)
-	if err != nil {
-		return nil, err
-	}
-
-	environmentResponse := EnvironmentResponse{}
-	err = json.Unmarshal(body, &environmentResponse)
-	if err != nil {
-		return nil, err
-	}
-
-	environmentResponse.Data.Environment_Id = environmentResponse.Data.ID
-	return &environmentResponse.Data, nil
+	updated.Environment_Id = updated.ID
+	return updated, nil
 }
 
-func (c *Client) DeleteEnvironment(projectId, environmentId int) (string, error) {
-	req, err := http.NewRequest(
-		"DELETE",
-		fmt.Sprintf(
-			"%s/v3/accounts/%d/projects/%d/environments/%d/",
-			c.HostURL,
-			c.AccountID,
-			projectId,
-			environmentId,
-		),
-		nil,
-	)
+func (c *Client) DeleteEnvironment(projectId, environmentId int) error {
+	req, err := http.NewRequest(http.MethodDelete, c.environmentURL(projectId, environmentId), nil)
 	if err != nil {
-		return "", err
+		return err
 	}
 
 	_, err = c.doRequestWithRetry(req)
-	if err != nil {
-		return "", err
-	}
-
-	return "", err
+	return err
 }

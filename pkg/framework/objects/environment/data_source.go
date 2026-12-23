@@ -5,9 +5,7 @@ import (
 	"fmt"
 
 	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/dbt_cloud"
-	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/helper"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
-	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 var (
@@ -39,6 +37,9 @@ func (d *environmentDataSource) Read(
 	var config EnvironmentDataSourceModel
 
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	environment, err := d.client.GetEnvironment(
 		int(config.ProjectID.ValueInt64()),
@@ -47,46 +48,24 @@ func (d *environmentDataSource) Read(
 	if err != nil {
 		resp.Diagnostics.AddError(
 			fmt.Sprintf("Did not find environment with this ID: %s", config.EnvironmentID),
-			err.Error(),
+			fmt.Sprintf("Project %s: %s", config.ProjectID, err.Error()),
 		)
 		return
 	}
 
-	state := config
+	state := environmentToDataSourceModel(*environment)
+	state.EnvironmentID = config.EnvironmentID
+	state.ProjectID = config.ProjectID
 
-	state.CredentialsID = types.Int64PointerValue(
-		helper.IntPointerToInt64Pointer(environment.Credential_Id),
-	)
-	state.Name = types.StringValue(environment.Name)
-	state.DbtVersion = types.StringValue(environment.Dbt_Version)
-	state.Type = types.StringValue(environment.Type)
-	state.UseCustomBranch = types.BoolValue(environment.Use_Custom_Branch)
-	state.CustomBranch = types.StringPointerValue(environment.Custom_Branch)
-	state.DeploymentType = types.StringPointerValue(environment.DeploymentType)
-	state.ExtendedAttributesID = types.Int64PointerValue(
-		helper.IntPointerToInt64Pointer(environment.ExtendedAttributesID),
-	)
-	state.EnableModelQueryHistory = types.BoolValue(environment.EnableModelQueryHistory)
-	state.EnableDbtState = types.BoolPointerValue(environment.EnableDbtState)
-	state.PrimaryProfileID = types.Int64PointerValue(
-		helper.IntPointerToInt64Pointer(environment.PrimaryProfileID),
-	)
-
-	diags := resp.State.Set(ctx, &state)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
 func (d *environmentDataSource) Configure(
 	_ context.Context,
 	req datasource.ConfigureRequest,
-	_ *datasource.ConfigureResponse,
+	resp *datasource.ConfigureResponse,
 ) {
-	if req.ProviderData == nil {
-		return
-	}
-
-	d.client = req.ProviderData.(*dbt_cloud.Client)
+	client, diags := clientFromProviderData(req.ProviderData)
+	resp.Diagnostics.Append(diags...)
+	d.client = client
 }
