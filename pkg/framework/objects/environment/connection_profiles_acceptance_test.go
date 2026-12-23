@@ -3,6 +3,9 @@ package environment_test
 import (
 	"fmt"
 	"os"
+	"reflect"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -10,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 const envTestResource = "dbtcloud_environment.test_env"
@@ -191,6 +195,135 @@ func TestAccDbtCloudEnvironmentResourceConnectionProfilesMigration(t *testing.T)
 			},
 		},
 	})
+}
+
+// Moving from primary_profile_id to connection_profiles leaves no profile behind: the
+// project still has only the two profiles of the configuration.
+func TestAccDbtCloudEnvironmentResourceConnectionProfilesMigrationCreatesNoProfile(t *testing.T) {
+	skipWithoutMultiAdapter(t)
+
+	projectName := strings.ToUpper(acctest.RandStringFromCharSet(10, acctest.CharSetAlpha))
+	environmentName := strings.ToUpper(acctest.RandStringFromCharSet(10, acctest.CharSetAlpha))
+	config := func(environmentBody string) string {
+		return testAccDbtCloudEnvironmentConnectionProfilesConfig(projectName, environmentName, environmentBody)
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest_helper.TestAccPreCheck(t) },
+		ProtoV6ProviderFactories: acctest_helper.TestAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckDbtCloudEnvironmentDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: config(`  primary_profile_id = dbtcloud_profile.profile_a.profile_id`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttrPair(envTestResource, "primary_profile_id", "dbtcloud_profile.profile_a", "profile_id"),
+					testAccCheckProjectHasOnlyConfiguredProfiles(),
+				),
+			},
+			{
+				// to connection_profiles, with the other profile as the default
+				Config: config(`
+  connection_profiles = [
+    { profile_id = dbtcloud_profile.profile_b.profile_id, tag = "default" },
+  ]`),
+				ConfigPlanChecks: expectEnvironmentAction(plancheck.ResourceActionUpdate),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttrPair(envTestResource, "connection_id", "dbtcloud_global_connection.conn_b", "id"),
+					testAccCheckEnvironmentPrimaryProfileIs("dbtcloud_profile.profile_b"),
+					testAccCheckProjectHasOnlyConfiguredProfiles(),
+				),
+			},
+		},
+	})
+}
+
+// testAccCheckProjectHasOnlyConfiguredProfiles checks that the project of the environment
+// has exactly the profiles of the dbtcloud_profile resources in the state.
+func testAccCheckProjectHasOnlyConfiguredProfiles() resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		environment, ok := s.RootModule().Resources[envTestResource]
+		if !ok {
+			return fmt.Errorf("%s not found in the state", envTestResource)
+		}
+		projectID, err := strconv.Atoi(environment.Primary.Attributes["project_id"])
+		if err != nil {
+			return fmt.Errorf("project_id of %s: %w", envTestResource, err)
+		}
+
+		want := []int{}
+		for _, rs := range s.RootModule().Resources {
+			if rs.Type != "dbtcloud_profile" {
+				continue
+			}
+			profileID, err := strconv.Atoi(rs.Primary.Attributes["profile_id"])
+			if err != nil {
+				return fmt.Errorf("profile_id of a dbtcloud_profile: %w", err)
+			}
+			want = append(want, profileID)
+		}
+
+		client, err := acctest_helper.SharedClient()
+		if err != nil {
+			return err
+		}
+		profiles, err := client.GetAllProfiles(projectID)
+		if err != nil {
+			return err
+		}
+		got := []int{}
+		for _, profile := range profiles {
+			if profile.ID != nil {
+				got = append(got, *profile.ID)
+			}
+		}
+
+		sort.Ints(want)
+		sort.Ints(got)
+		if !reflect.DeepEqual(got, want) {
+			return fmt.Errorf("project %d has profiles %v, want only the configured profiles %v", projectID, got, want)
+		}
+		return nil
+	}
+}
+
+// testAccCheckEnvironmentPrimaryProfileIs checks, in dbt Cloud, that the primary profile of
+// the environment is the one of profileResource.
+func testAccCheckEnvironmentPrimaryProfileIs(profileResource string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		environment, ok := s.RootModule().Resources[envTestResource]
+		if !ok {
+			return fmt.Errorf("%s not found in the state", envTestResource)
+		}
+		profile, ok := s.RootModule().Resources[profileResource]
+		if !ok {
+			return fmt.Errorf("%s not found in the state", profileResource)
+		}
+		projectID, err := strconv.Atoi(environment.Primary.Attributes["project_id"])
+		if err != nil {
+			return err
+		}
+		environmentID, err := strconv.Atoi(environment.Primary.Attributes["environment_id"])
+		if err != nil {
+			return err
+		}
+		wantProfileID, err := strconv.Atoi(profile.Primary.Attributes["profile_id"])
+		if err != nil {
+			return err
+		}
+
+		client, err := acctest_helper.SharedClient()
+		if err != nil {
+			return err
+		}
+		read, err := client.GetEnvironment(projectID, environmentID)
+		if err != nil {
+			return err
+		}
+		if read.PrimaryProfileID == nil || *read.PrimaryProfileID != wantProfileID {
+			return fmt.Errorf("environment %d has primary profile %v, want %d", environmentID, read.PrimaryProfileID, wantProfileID)
+		}
+		return nil
+	}
 }
 
 // testAccDbtCloudEnvironmentConnectionProfilesConfig creates a project with two profiles
