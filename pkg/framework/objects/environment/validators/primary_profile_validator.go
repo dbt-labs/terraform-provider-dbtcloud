@@ -3,9 +3,7 @@ package validators
 import (
 	"context"
 
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
-	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 // PrimaryProfileValidator returns an error when primary_profile_id is set
@@ -28,26 +26,7 @@ func (v PrimaryProfileValidator) ValidateInt64(ctx context.Context, req validato
 		return
 	}
 
-	conflictingFields := []struct {
-		path string
-		name string
-	}{
-		{"connection_id", "connection_id"},
-		{"credential_id", "credential_id"},
-		{"extended_attributes_id", "extended_attributes_id"},
-	}
-
-	var setFields []string
-	for _, field := range conflictingFields {
-		var val types.Int64
-		diags := req.Config.GetAttribute(ctx, path.Root(field.path), &val)
-		if diags.HasError() {
-			continue
-		}
-		if !val.IsNull() && !val.IsUnknown() && val.ValueInt64() != 0 {
-			setFields = append(setFields, field.name)
-		}
-	}
+	setFields := directFieldsSetIn(ctx, req.Config)
 
 	if len(setFields) > 0 {
 		resp.Diagnostics.AddAttributeError(

@@ -3,6 +3,7 @@ package environment
 import (
 	"context"
 
+	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/dbt_cloud"
 	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/framework/objects/environment/validators"
 	"github.com/dbt-labs/terraform-provider-dbtcloud/pkg/helper"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -85,6 +86,23 @@ func (r *environmentDataSource) Schema(
 			"primary_profile_id": schema.Int64Attribute{
 				Computed:    true,
 				Description: "The ID of the primary profile for this environment",
+			},
+			"connection_profiles": schema.SetNestedAttribute{
+				Computed: true,
+				Description: "The connection profiles bound to this environment. " +
+					"Null for environments that are not deployment environments, and when the profiles cannot be read, for example because multi-adapter support is not enabled for the dbt account.",
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"profile_id": schema.Int64Attribute{
+							Computed:    true,
+							Description: "The ID of the connection profile",
+						},
+						"tag": schema.StringAttribute{
+							Computed:    true,
+							Description: "`default` for the primary profile of the environment, null for an additional profile",
+						},
+					},
+				},
 			},
 		},
 	}
@@ -303,6 +321,34 @@ func (r *environmentResource) Schema(
 				},
 				Validators: []validator.Int64{
 					validators.PrimaryProfileValidator{},
+				},
+			},
+			"connection_profiles": resource_schema.SetNestedAttribute{
+				Optional: true,
+				Description: "The connection profiles bound to this environment. Only applicable to deployment environments, " +
+					"and only when multi-adapter support is enabled for the dbt account. " +
+					"Exactly one profile must have `tag = \"default\"`: it is the primary profile of the environment. " +
+					"At most one additional profile, without a tag, can be bound. " +
+					"~> `connection_profiles` cannot be set alongside `primary_profile_id`, `connection_id`, `credential_id`, or `extended_attributes_id`. " +
+					"Those values belong to the profile with the `default` tag. " +
+					"Removing `connection_profiles` from the configuration unbinds the additional profile and keeps the primary one.",
+				NestedObject: resource_schema.NestedAttributeObject{
+					Attributes: map[string]resource_schema.Attribute{
+						"profile_id": resource_schema.Int64Attribute{
+							Required:    true,
+							Description: "The ID of the connection profile (the `profile_id` of a `dbtcloud_profile`)",
+						},
+						"tag": resource_schema.StringAttribute{
+							Optional:    true,
+							Description: "Set to `default` for the primary profile of the environment. Leave unset for the additional profile.",
+							Validators: []validator.String{
+								stringvalidator.OneOf(dbt_cloud.ProfileBindingTagDefault),
+							},
+						},
+					},
+				},
+				Validators: []validator.Set{
+					validators.ConnectionProfilesValidator{},
 				},
 			},
 		},

@@ -41,3 +41,25 @@ resource "dbtcloud_environment" "profiled_environment" {
   deployment_type    = "staging"
   primary_profile_id = dbtcloud_profile.my_profile.profile_id
 }
+
+// Deployment environment with two connection profiles (requires multi-adapter support on the dbt account)
+// The profile with tag = "default" is the primary profile of the environment: connection, credentials and
+// extended attributes come from it. At most one additional profile, without a tag, can be bound.
+// NOTE: do not set primary_profile_id, connection_id, credential_id, or extended_attributes_id
+// alongside connection_profiles.
+resource "dbtcloud_environment" "multi_adapter_environment" {
+  dbt_version     = "latest"
+  name            = "Prod multi-adapter"
+  project_id      = dbtcloud_project.dbt_project.id
+  type            = "deployment"
+  deployment_type = "production"
+  connection_profiles = [
+    {
+      profile_id = dbtcloud_profile.my_profile.profile_id
+      tag        = "default"
+    },
+    {
+      profile_id = dbtcloud_profile.my_other_profile.profile_id
+    },
+  ]
+}
