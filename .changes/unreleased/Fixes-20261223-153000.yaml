@@ -1,0 +1,3 @@
+kind: Fixes
+body: keep the configured order of dbtcloud_notification_setting rules and channels when the API returns them in another order
+time: 2026-12-23T15:30:00.000000Z

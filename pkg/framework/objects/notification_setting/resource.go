@@ -87,7 +87,7 @@ func (r *notificationSettingResource) Create(
 		return
 	}
 
-	apiToModelByIndex(created, &plan)
+	apiToModel(created, &plan)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -109,7 +109,7 @@ func (r *notificationSettingResource) Update(
 		return
 	}
 
-	apiToModelByIndex(updated, &plan)
+	apiToModel(updated, &plan)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -201,13 +201,16 @@ func apiToModel(
 	s *dbt_cloud.NotificationSetting,
 	m *NotificationSettingResourceModel,
 ) {
+	priorChannels := m.Channels
+	priorRules := m.Rules
+
 	if s.ID != nil {
 		m.ID = types.Int64Value(*s.ID)
 	}
 	m.Name = types.StringValue(s.Name)
 	m.Description = normalizeOptionalString(s.Description)
 
-	m.Channels = make([]NotificationSettingChannelModel, len(s.Channels))
+	fromAPIChannels := make([]NotificationSettingChannelModel, len(s.Channels))
 	for i, ch := range s.Channels {
 		channel := NotificationSettingChannelModel{
 			ChannelType:    types.StringValue(ch.ChannelType),
@@ -217,10 +220,10 @@ func apiToModel(
 		if ch.ID != nil {
 			channel.ID = types.Int64Value(*ch.ID)
 		}
-		m.Channels[i] = channel
+		fromAPIChannels[i] = channel
 	}
 
-	m.Rules = make([]NotificationSettingRuleModel, len(s.Rules))
+	fromAPIRules := make([]NotificationSettingRuleModel, len(s.Rules))
 	for i, rule := range s.Rules {
 		ruleModel := NotificationSettingRuleModel{
 			TriggerOn: types.StringValue(rule.TriggerOn),
@@ -230,42 +233,88 @@ func apiToModel(
 		if rule.ID != nil {
 			ruleModel.ID = types.Int64Value(*rule.ID)
 		}
-		m.Rules[i] = ruleModel
+		fromAPIRules[i] = ruleModel
 	}
+
+	m.Channels = preserveOrder(priorChannels, fromAPIChannels, channelIdentity)
+	m.Rules = preserveOrder(priorRules, fromAPIRules, ruleIdentity)
 }
 
-// apiToModelByIndex updates the model from the API response after a Create/Update.
-// Channels and rules are matched by position.
-func apiToModelByIndex(s *dbt_cloud.NotificationSetting, m *NotificationSettingResourceModel) {
-	if s.ID != nil {
-		m.ID = types.Int64Value(*s.ID)
-	}
-	m.Name = types.StringValue(s.Name)
-	m.Description = normalizeOptionalString(s.Description)
+type channelKey struct {
+	channelType    string
+	hasTeamID      bool
+	teamsTeamID    string
+	hasChannelID   bool
+	teamsChannelID string
+}
 
-	for i := range s.Channels {
-		ch := s.Channels[i]
-		if i >= len(m.Channels) {
-			break
-		}
-		if ch.ID != nil {
-			m.Channels[i].ID = types.Int64Value(*ch.ID)
-		}
-		m.Channels[i].ChannelType = types.StringValue(ch.ChannelType)
-		m.Channels[i].TeamsTeamID = types.StringPointerValue(ch.TeamsTeamID)
-		m.Channels[i].TeamsChannelID = types.StringPointerValue(ch.TeamsChannelID)
+func channelIdentity(ch NotificationSettingChannelModel) (channelKey, bool) {
+	if ch.ChannelType.IsNull() || ch.ChannelType.IsUnknown() || ch.TeamsTeamID.IsUnknown() || ch.TeamsChannelID.IsUnknown() {
+		return channelKey{}, false
+	}
+	return channelKey{
+		channelType:    ch.ChannelType.ValueString(),
+		hasTeamID:      !ch.TeamsTeamID.IsNull(),
+		teamsTeamID:    ch.TeamsTeamID.ValueString(),
+		hasChannelID:   !ch.TeamsChannelID.IsNull(),
+		teamsChannelID: ch.TeamsChannelID.ValueString(),
+	}, true
+}
+
+type ruleKey struct {
+	triggerOn string
+	hasJobID  bool
+	jobID     int64
+}
+
+func ruleIdentity(r NotificationSettingRuleModel) (ruleKey, bool) {
+	if r.TriggerOn.IsNull() || r.TriggerOn.IsUnknown() || r.JobID.IsUnknown() {
+		return ruleKey{}, false
+	}
+	return ruleKey{
+		triggerOn: r.TriggerOn.ValueString(),
+		hasJobID:  !r.JobID.IsNull(),
+		jobID:     r.JobID.ValueInt64(),
+	}, true
+}
+
+// The notifications API treats channels and rules as unordered sets.
+func preserveOrder[T any, K comparable](desired, fromAPI []T, keyOf func(T) (K, bool)) []T {
+	if len(desired) == 0 || len(desired) != len(fromAPI) {
+		return fromAPI
 	}
 
-	for i := range s.Rules {
-		rule := s.Rules[i]
-		if i >= len(m.Rules) {
-			break
+	desiredKeys := make([]K, len(desired))
+	counts := make(map[K]int, len(desired))
+	for i, item := range desired {
+		k, ok := keyOf(item)
+		if !ok {
+			return fromAPI
 		}
-		if rule.ID != nil {
-			m.Rules[i].ID = types.Int64Value(*rule.ID)
-		}
-		m.Rules[i].TriggerOn = types.StringValue(rule.TriggerOn)
-		m.Rules[i].JobID = types.Int64PointerValue(rule.JobID)
-		m.Rules[i].JobName = types.StringPointerValue(rule.JobName)
+		desiredKeys[i] = k
+		counts[k]++
 	}
+
+	buckets := make(map[K][]T, len(fromAPI))
+	for _, item := range fromAPI {
+		k, ok := keyOf(item)
+		if !ok {
+			return fromAPI
+		}
+		counts[k]--
+		buckets[k] = append(buckets[k], item)
+	}
+
+	for _, c := range counts {
+		if c != 0 {
+			return fromAPI
+		}
+	}
+
+	ordered := make([]T, len(desired))
+	for i, k := range desiredKeys {
+		ordered[i] = buckets[k][0]
+		buckets[k] = buckets[k][1:]
+	}
+	return ordered
 }
